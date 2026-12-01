@@ -67,8 +67,11 @@ try {
     $wmHash = Get-Sha256Hex $wmExe
     $wmManifest = "{`n  `"sha256`": `"$wmHash`"`n}`n"
     [IO.File]::WriteAllText((Join-Path $wmOutDir 'engine.json'), $wmManifest, $utf8NoBom)
-    if (Test-Path -LiteralPath (Join-Path $repoRoot 'app/public/watermark.png')) {
-        Copy-Item -LiteralPath (Join-Path $repoRoot 'app/public/watermark.png') -Destination (Join-Path $wmOutDir 'watermark.png') -Force
+    foreach ($wmFile in @('watermark.png', 'watermark-landscape.png')) {
+        $wmSrc = Join-Path $repoRoot ("app/public/" + $wmFile)
+        if (Test-Path -LiteralPath $wmSrc) {
+            Copy-Item -LiteralPath $wmSrc -Destination (Join-Path $wmOutDir $wmFile) -Force
+        }
     }
 
     # 4. Compile LazyCut.exe (Native C# + Windows WebView2 Desktop Host)

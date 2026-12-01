@@ -31,7 +31,11 @@ await fs.writeFile('app/public/companion-panel.html', companionMarkup.panelHtml(
 await fs.cp('app/public', 'app/dist/client', { recursive: true });
 await fs.mkdir('app/build/watermark', { recursive: true });
 for (const name of ['app-icon.ico', 'app-icon.png']) await fs.copyFile(`app/assets/${name}`, `app/build/${name}`);
-await fs.copyFile('app/public/watermark.png', 'app/build/watermark/watermark.png');
-await fs.copyFile('app/public/watermark.png', 'app/assets/watermark.png');
+for (const wmName of ['watermark.png', 'watermark-landscape.png']) {
+  if (existsSync(`app/public/${wmName}`)) {
+    await fs.copyFile(`app/public/${wmName}`, `app/build/watermark/${wmName}`);
+    await fs.copyFile(`app/public/${wmName}`, `app/assets/${wmName}`);
+  }
+}
 await import('../app/scripts/build-upgrade.mjs');
 console.log('Renderer and native UI built. Native Windows helpers: npm run build:native');

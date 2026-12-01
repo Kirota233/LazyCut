@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS = {
   scale: 0.28,
   size: 'original', // 'original' | '1080p' | '720p' | '480p'
   crf: 23,
+  ratio: 'portrait', // 'portrait' (9:16 default) | 'landscape' (16:9) | 'auto'
   audioMode: 'auto', // 'auto' | 'aac'
   outputDir: '',
   suffix: '样片',
@@ -43,6 +44,9 @@ export function createWatermarkHost({ appDirectory, dataDirectory, onStateChange
           opacity: Math.max(0.05, Math.min(1, Number(raw.opacity) || DEFAULT_SETTINGS.opacity)),
           scale: Math.max(0.08, Math.min(0.8, Number(raw.scale) || DEFAULT_SETTINGS.scale)),
           crf: Math.max(15, Math.min(35, Number(raw.crf) || DEFAULT_SETTINGS.crf)),
+          ratio: ['portrait', 'landscape', 'auto'].includes(String(raw.ratio || ''))
+            ? String(raw.ratio)
+            : DEFAULT_SETTINGS.ratio,
         };
       }
     } catch {
@@ -157,20 +161,22 @@ export function createWatermarkHost({ appDirectory, dataDirectory, onStateChange
         await writeFile(verifiedMarker, manifest.sha256, 'utf8').catch(() => {});
       }
 
-      // Ensure the built-in watermark.png (from Kirota233/watermarker) is present next to WatermarkEngine.exe
-      const cachedWmPng = path.join(cacheDir, 'watermark.png');
-      try {
-        await stat(cachedWmPng);
-      } catch {
+      // Ensure built-in watermark.png and watermark-landscape.png (from Kirota233/watermarker) are present & up-to-date next to WatermarkEngine.exe
+      for (const wmFileName of ['watermark.png', 'watermark-landscape.png']) {
+        const cachedWmPng = path.join(cacheDir, wmFileName);
         for (const candidate of [
-          path.join(buildDir, 'watermark.png'),
-          path.join(appDirectory, 'assets', 'watermark.png'),
-          path.join(appDirectory, 'public', 'watermark.png'),
-          path.join(appDirectory, 'dist', 'client', 'watermark.png'),
+          path.join(buildDir, wmFileName),
+          path.join(appDirectory, 'assets', wmFileName),
+          path.join(appDirectory, 'public', wmFileName),
+          path.join(appDirectory, 'dist', 'client', wmFileName),
         ]) {
           try {
             const pngBytes = await readFile(candidate);
-            await writeFile(cachedWmPng, pngBytes);
+            let existingBytes = null;
+            try { existingBytes = await readFile(cachedWmPng); } catch { /* not cached yet */ }
+            if (!existingBytes || !existingBytes.equals(pngBytes)) {
+              await writeFile(cachedWmPng, pngBytes);
+            }
             break;
           } catch {
             /* try next candidate */
@@ -296,6 +302,9 @@ export function createWatermarkHost({ appDirectory, dataDirectory, onStateChange
         crf: patch.crf !== undefined
           ? Math.max(15, Math.min(35, Number(patch.crf) || settings.crf))
           : settings.crf,
+        ratio: patch.ratio !== undefined
+          ? (['portrait', 'landscape', 'auto'].includes(String(patch.ratio)) ? String(patch.ratio) : settings.ratio)
+          : settings.ratio,
       };
       for (const job of jobs) {
         if (job.status === 'pending') {
@@ -383,6 +392,7 @@ export function createWatermarkHost({ appDirectory, dataDirectory, onStateChange
                 scale: settings.scale,
                 size: settings.size || 'original',
                 crf: settings.crf || 23,
+                ratio: settings.ratio || 'portrait',
                 audioMode: settings.audioMode || 'auto',
               },
               pct => {

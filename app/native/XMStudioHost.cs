@@ -2129,7 +2129,7 @@ namespace XMStudioHost
 
     internal sealed partial class StudioAppContext : ApplicationContext
     {
-        public const string CurrentVersion = "1.8.8";
+        public const string CurrentVersion = "1.8.9";
         public const int AppPort = 37651;
         private readonly string _baseDir;
         private readonly string _userDataDir;
@@ -2188,6 +2188,7 @@ namespace XMStudioHost
             { "scale", 0.28 },
             { "size", "original" },
             { "crf", 23 },
+            { "ratio", "portrait" },
             { "audioMode", "auto" },
             { "outputDir", "" },
             { "suffix", "样片" }
@@ -3179,6 +3180,10 @@ namespace XMStudioHost
                         string wmSize = (_wmSettings.ContainsKey("size") && _wmSettings["size"] != null)
                             ? Convert.ToString(_wmSettings["size"])
                             : "original";
+                        string wmRatio = (_wmSettings.ContainsKey("ratio") && _wmSettings["ratio"] != null)
+                            ? Convert.ToString(_wmSettings["ratio"]).Trim().ToLowerInvariant()
+                            : "portrait";
+                        if (wmRatio != "portrait" && wmRatio != "landscape" && wmRatio != "auto") wmRatio = "portrait";
                         try
                         {
                             var res = await _watermarkRpc.CallAsync(new Dictionary<string, object>
@@ -3192,7 +3197,8 @@ namespace XMStudioHost
                                 { "opacity", 1.0 },
                                 { "scale", 1.0 },
                                 { "size", wmSize },
-                                { "crf", wmCrf }
+                                { "crf", wmCrf },
+                                { "ratio", wmRatio }
                             });
                             job["status"] = "done";
                             job["progress"] = 100;

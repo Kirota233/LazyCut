@@ -366,6 +366,14 @@
       <div class="bar"><i id="wmBar"></i></div>
       <div class="jobs" id="wmJobs"></div>
       <div class="field">
+        <span>水印比例（默认竖屏 9:16）</span>
+        <div class="grid-3" id="wmRatioBox">
+          <button type="button" class="btn active" id="wmRatioPortrait" data-ratio="portrait" title="竖屏红薯水印 (9:16 · 30% 不透明度)">竖屏 9:16</button>
+          <button type="button" class="btn" id="wmRatioLandscape" data-ratio="landscape" title="横屏红薯水印 (16:9 · 50% 不透明度)">横屏 16:9</button>
+          <button type="button" class="btn" id="wmRatioAuto" data-ratio="auto" title="按视频宽高比自动匹配竖屏或横屏水印">自动匹配</button>
+        </div>
+      </div>
+      <div class="field">
         <span>输出画质（CRF 18 为最高画质）</span>
         <div class="grid-3" id="wmQualityBox">
           <button type="button" class="btn" id="wmCrf18" data-crf="18" title="12 Mbps 最高画质">18 最高</button>
@@ -745,6 +753,10 @@
         }
       }
 
+      const curRatio = (wm.settings?.ratio === 'landscape' || wm.settings?.ratio === 'auto') ? wm.settings.ratio : 'portrait';
+      if ($('wmRatioPortrait')) { $('wmRatioPortrait').classList.toggle('active', curRatio === 'portrait'); $('wmRatioPortrait').disabled = Boolean(wm.running); }
+      if ($('wmRatioLandscape')) { $('wmRatioLandscape').classList.toggle('active', curRatio === 'landscape'); $('wmRatioLandscape').disabled = Boolean(wm.running); }
+      if ($('wmRatioAuto')) { $('wmRatioAuto').classList.toggle('active', curRatio === 'auto'); $('wmRatioAuto').disabled = Boolean(wm.running); }
       const curCrf = Number(wm.settings?.crf || 23);
       if ($('wmCrf18')) $('wmCrf18').classList.toggle('active', curCrf <= 18);
       if ($('wmCrf23')) $('wmCrf23').classList.toggle('active', curCrf > 18 && curCrf < 28);
@@ -970,6 +982,9 @@
     $('wmRun').onclick = () => act(state?.watermark?.running ? 'wm-cancel' : 'wm-start', null, $('wmRun'), '启动中…');
     ['wmCrf18', 'wmCrf23', 'wmCrf28'].forEach(id => {
       if ($(id)) $(id).onclick = () => act('wm-settings', { crf: Number($(id).dataset.crf) || 23 });
+    });
+    ['wmRatioPortrait', 'wmRatioLandscape', 'wmRatioAuto'].forEach(id => {
+      if ($(id)) $(id).onclick = () => act('wm-settings', { ratio: $(id).dataset.ratio || 'portrait' });
     });
     $('launchJy').onclick = () => act('launch-jy', null, $('launchJy'), '启动剪映中…');
     $('openMain').onclick = () => act('navigate', '');

@@ -21,6 +21,7 @@ export interface WatermarkSettings {
   scale: number;
   size: 'original' | '1080p' | '720p' | '480p';
   crf: number;
+  ratio?: 'portrait' | 'landscape' | 'auto';
   audioMode?: 'auto' | 'aac';
   outputDir: string;
   suffix: string;
@@ -57,6 +58,7 @@ export const DEFAULT_WATERMARK_STATE: WatermarkState = {
     scale: 0.28,
     size: 'original',
     crf: 23,
+    ratio: 'portrait',
     audioMode: 'auto',
     outputDir: '',
     suffix: '样片',
@@ -72,6 +74,12 @@ const POSITION_OPTIONS: Array<{ id: WatermarkSettings['position']; label: string
   { id: 'bottom-left', label: '左下角标', desc: '左下安全区' },
   { id: 'bottom-right', label: '右下角标', desc: '经典角标位置' },
   { id: 'center', label: '画面正中', desc: '强防盗中心醒目' },
+];
+
+const RATIO_OPTIONS: Array<{ id: 'portrait' | 'landscape' | 'auto'; label: string; desc: string }> = [
+  { id: 'portrait', label: '竖屏 (9:16)', desc: '默认 · 30% 不透明度' },
+  { id: 'landscape', label: '横屏 (16:9)', desc: '横版 · 50% 不透明度' },
+  { id: 'auto', label: '自动匹配', desc: '按视频宽高比选用' },
 ];
 
 const CRF_QUALITY_OPTIONS: Array<{ crf: number; label: string; desc: string }> = [
@@ -230,9 +238,14 @@ export function WatermarkStudio({ active }: WatermarkStudioProps) {
 
   const { settings, jobs, running, totalCount, completedCount, errorCount, overallProgress } = state;
   const pendingCount = jobs.filter(j => j.status === 'pending' || j.status === 'error' || j.status === 'cancelled').length;
+  const activeRatio = (settings.ratio === 'landscape' || settings.ratio === 'auto') ? settings.ratio : 'portrait';
+  const isLandscapePreview = activeRatio === 'landscape';
+  const previewSrc = isLandscapePreview ? '/watermark-landscape.png' : '/watermark.png';
   const isBuiltinPng = settings.mode === 'image' && (!settings.watermarkImage || settings.watermarkImage === 'builtin');
   const displayLabel = settings.mode === 'image'
-    ? (isBuiltinPng ? '红薯样片 (内置 watermark.png)' : `[图标] ${baseName(settings.watermarkImage)}`)
+    ? (isBuiltinPng
+      ? (isLandscapePreview ? '红薯样片横屏 (watermark-landscape.png)' : '红薯样片竖屏 (watermark.png)')
+      : `[图标] ${baseName(settings.watermarkImage)}`)
     : (settings.watermarkText || '内部样片 · 严禁外传');
 
   return (
@@ -252,19 +265,25 @@ export function WatermarkStudio({ active }: WatermarkStudioProps) {
 
             <div
               className={`bos-wm-stage pos-${settings.position}`}
-              title="点击画面不同区域可快速切换水印位置"
+              title="内置红薯样片水印实时预览（支持竖屏 / 横屏比例切换）"
             >
               <div className="bos-wm-stage-grid" />
               <div className="bos-wm-stage-Safebox">
-                <span className="bos-wm-stage-tag">{isBuiltinPng ? '红薯样片原版图层 (watermark.png)' : '样片画幅预览'}</span>
+                <span className="bos-wm-stage-tag">
+                  {isLandscapePreview
+                    ? '红薯样片横屏图层 (watermark-landscape.png · 50%)'
+                    : activeRatio === 'auto'
+                      ? '红薯样片原版图层 (自动按宽高比匹配竖屏/横屏)'
+                      : '红薯样片竖屏图层 (watermark.png · 30%)'}
+                </span>
                 <span className="bos-wm-stage-res">
                   {(!settings.size || settings.size === 'original') ? '原画分辨率直出' : String(settings.size).toUpperCase()}
                 </span>
               </div>
 
-              {/* Watermark Overlay Rendering — strictly built-in watermark.png fullscreen */}
+              {/* Watermark Overlay Rendering — built-in portrait/landscape watermark PNG fullscreen */}
               <img
-                src="/watermark.png"
+                src={previewSrc}
                 alt="红薯样片水印预览"
                 className="bos-wm-builtin-img"
                 style={{
@@ -273,7 +292,7 @@ export function WatermarkStudio({ active }: WatermarkStudioProps) {
                   width: '100%',
                   height: '100%',
                   objectFit: 'contain',
-                  objectPosition: 'left top',
+                  objectPosition: 'center center',
                   opacity: 1,
                   pointerEvents: 'none',
                   zIndex: 1,
@@ -287,9 +306,32 @@ export function WatermarkStudio({ active }: WatermarkStudioProps) {
             <div className="bos-wm-field-group">
               <label className="bos-wm-label">水印图层（watermarker 原版全画幅覆盖）</label>
               <div className="bos-wm-input-row">
-                <div className="bos-wm-path-box" title="内置 watermark.png（红薯样片全画幅透明水印）">
-                  ✓ 内置红薯样片 (watermark.png · 原版全画幅覆盖)
+                <div className="bos-wm-path-box" title="内置 watermark.png（竖屏 30%）与 watermark-landscape.png（横屏 50%）">
+                  ✓ {isLandscapePreview
+                    ? '内置红薯样片横屏 (watermark-landscape.png · 50%)'
+                    : activeRatio === 'auto'
+                      ? '内置红薯样片 (按视频比例自动切换竖屏/横屏)'
+                      : '内置红薯样片竖屏 (watermark.png · 30%)'}
                 </div>
+              </div>
+            </div>
+
+            <div className="bos-wm-field-group">
+              <label className="bos-wm-label">水印比例（默认竖屏 9:16，支持横屏 16:9）</label>
+              <div className="bos-wm-pos-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                {RATIO_OPTIONS.map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`bos-wm-pos-btn${activeRatio === opt.id ? ' active' : ''}`}
+                    disabled={running}
+                    onClick={() => updateSettings({ ratio: opt.id })}
+                    title={opt.desc}
+                  >
+                    <strong>{opt.label}</strong>
+                    <span>{opt.desc}</span>
+                  </button>
+                ))}
               </div>
             </div>
 

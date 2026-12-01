@@ -47,6 +47,7 @@ test('createWatermarkHost manages video batch queue, settings persistence, outpu
       assert.equal(initial.totalCount, 0);
       assert.equal(initial.settings.position, 'fullscreen');
       assert.equal(initial.settings.watermarkImage, 'builtin');
+      assert.equal(initial.settings.ratio, 'portrait');
       assert.equal(initial.settings.suffix, '样片');
 
       // Add videos and verify deduplication of pending paths
@@ -63,11 +64,13 @@ test('createWatermarkHost manages video batch queue, settings persistence, outpu
         scale: 0.35,
         size: '720p',
         crf: 28,
+        ratio: 'landscape',
         outputDir: outDir,
         suffix: '_审片版',
       });
       assert.equal(afterSettings.settings.watermarkText, 'XM 初剪审阅');
       assert.equal(afterSettings.settings.position, 'bottom-right');
+      assert.equal(afterSettings.settings.ratio, 'landscape');
       assert.equal(afterSettings.jobs[0].outputPath, path.join(outDir, '样片A_审片版.mp4'));
 
       // Remove one job and clear remaining
@@ -86,6 +89,7 @@ test('createWatermarkHost manages video batch queue, settings persistence, outpu
       });
       const reloadedState = await hostReloaded.getState();
       assert.equal(reloadedState.settings.watermarkText, 'XM 初剪审阅');
+      assert.equal(reloadedState.settings.ratio, 'landscape');
       assert.equal(reloadedState.settings.suffix, '_审片版');
       await hostReloaded.dispose();
     } finally {
@@ -143,6 +147,8 @@ test('Native WatermarkStudio UI and Bottom-Right Radial BatchTray render without
   const wmText = textOf(wmTree);
   assert.match(wmText, /实时画面水印预览/);
   assert.match(wmText, /C# 原生硬件加速/);
+  assert.match(wmText, /竖屏 \(9:16\)/);
+  assert.match(wmText, /横屏 \(16:9\)/);
   assert.match(wmText, /CRF 18 · 最高画质/);
   assert.match(wmText, /原版全画幅覆盖/);
   assert.match(wmText, /红薯样片/);

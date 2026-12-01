@@ -266,7 +266,7 @@ namespace XMWatermark
         public readonly int Height;
         public readonly SparsePixel[] Pixels;
 
-        public WatermarkOverlay(int width, int height, string watermarkImagePath, string watermarkText, string position, double opacity, double scale)
+        public WatermarkOverlay(int width, int height, string watermarkImagePath, string watermarkText, string position, double opacity, double scale, string ratio = "portrait")
         {
             Width = width;
             Height = height;
@@ -288,26 +288,38 @@ namespace XMWatermark
                         ia.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
 
                         string resolvedImagePath = watermarkImagePath;
-                        if (string.IsNullOrEmpty(resolvedImagePath) || string.Equals(resolvedImagePath, "builtin", StringComparison.OrdinalIgnoreCase))
+                        if (string.IsNullOrEmpty(resolvedImagePath) || string.Equals(resolvedImagePath, "builtin", StringComparison.OrdinalIgnoreCase) || string.Equals(resolvedImagePath, "builtin-landscape", StringComparison.OrdinalIgnoreCase))
                         {
+                            bool useLandscape = string.Equals(resolvedImagePath, "builtin-landscape", StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(ratio, "landscape", StringComparison.OrdinalIgnoreCase)
+                                || (string.Equals(ratio, "auto", StringComparison.OrdinalIgnoreCase) && width > height);
+                            string[] fileOrder = useLandscape
+                                ? new[] { "watermark-landscape.png", "watermark.png" }
+                                : new[] { "watermark.png" };
                             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                            string[] candidates = new[]
+                            resolvedImagePath = null;
+                            foreach (string wmFileName in fileOrder)
                             {
-                                Path.Combine(baseDir, "watermark.png"),
-                                Path.Combine(baseDir, "www", "watermark.png"),
-                                Path.Combine(baseDir, "resources", "client", "watermark.png"),
-                                Path.Combine(baseDir, "..", "..", "public", "watermark.png"),
-                                Path.Combine(baseDir, "..", "..", "dist", "client", "watermark.png"),
-                                Path.Combine(baseDir, "..", "public", "watermark.png")
-                            };
-                            foreach (string c in candidates)
-                            {
-                                try
+                                string[] candidates = new[]
                                 {
-                                    string full = Path.GetFullPath(c);
-                                    if (File.Exists(full)) { resolvedImagePath = full; break; }
+                                    Path.Combine(baseDir, wmFileName),
+                                    Path.Combine(baseDir, "www", wmFileName),
+                                    Path.Combine(baseDir, "resources", "client", wmFileName),
+                                    Path.Combine(baseDir, "..", "client", wmFileName),
+                                    Path.Combine(baseDir, "..", "..", "public", wmFileName),
+                                    Path.Combine(baseDir, "..", "..", "dist", "client", wmFileName),
+                                    Path.Combine(baseDir, "..", "public", wmFileName)
+                                };
+                                foreach (string c in candidates)
+                                {
+                                    try
+                                    {
+                                        string full = Path.GetFullPath(c);
+                                        if (File.Exists(full)) { resolvedImagePath = full; break; }
+                                    }
+                                    catch { }
                                 }
-                                catch { }
+                                if (!string.IsNullOrEmpty(resolvedImagePath)) break;
                             }
                         }
 
@@ -403,7 +415,7 @@ namespace XMWatermark
         {
             if (position == "fullscreen")
             {
-                // Exact behavior of Kirota233/watermarker: [1:v][0:v]scale2ref=w=main_w:h=main_h[wm][video];[video][wm]overlay=0:0
+                // Exact behavior of Kirota233/watermarker: [1:v][0:v]scale2ref=w=iw:h=ih[wm][video];[video][wm]overlay=0:0
                 Rectangle fullRect = new Rectangle(0, 0, width, height);
                 g.DrawImage(wm, fullRect, 0, 0, wm.Width, wm.Height, GraphicsUnit.Pixel, ia);
                 return;
@@ -542,6 +554,7 @@ namespace XMWatermark
             double scale,
             string sizePreset,
             int qualityCrf,
+            string ratio,
             Action<int> onProgress,
             Func<bool> isCancelled)
         {
@@ -691,20 +704,33 @@ namespace XMWatermark
                     IMFMediaType actualAudioIn;
                     reader.GetCurrentMediaType(MFInterop.MF_SOURCE_READER_FIRST_AUDIO_STREAM, out actualAudioIn);
 
-                    IMFMediaType aacOut;
-                    MFInterop.MFCreateMediaType(out aacOut);
-                    aacOut.SetGUID(ref MFInterop.MF_MT_MAJOR_TYPE, ref MFInterop.MFMediaType_Audio);
-                    aacOut.SetGUID(ref MFInterop.MF_MT_SUBTYPE, ref MFInterop.MFAudioFormat_AAC);
-                    aacOut.SetUINT32(ref MFInterop.MF_MT_AUDIO_SAMPLES_PER_SECOND, sampleRate);
-                    aacOut.SetUINT32(ref MFInterop.MF_MT_AUDIO_NUM_CHANNELS, channels);
-                    aacOut.SetUINT32(ref MFInterop.MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-                    aacOut.SetUINT32(ref MFInterop.MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000);
-
-                    writer.AddStream(aacOut, out audioSinkStream);
-                    writer.SetInputMediaType(audioSinkStream, actualAudioIn, null);
-                    Marshal.ReleaseComObject(aacOut);
+                    IMFMediaType aacOut = null;
+                    uint[] bitrateCandidates = new uint[] { 24000, 16000 };
+                    foreach (uint bps in bitrateCandidates)
+                    {
+                        MFInterop.MFCreateMediaType(out aacOut);
+                        aacOut.SetGUID(ref MFInterop.MF_MT_MAJOR_TYPE, ref MFInterop.MFMediaType_Audio);
+                        aacOut.SetGUID(ref MFInterop.MF_MT_SUBTYPE, ref MFInterop.MFAudioFormat_AAC);
+                        aacOut.SetUINT32(ref MFInterop.MF_MT_AUDIO_SAMPLES_PER_SECOND, sampleRate);
+                        aacOut.SetUINT32(ref MFInterop.MF_MT_AUDIO_NUM_CHANNELS, channels);
+                        aacOut.SetUINT32(ref MFInterop.MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+                        aacOut.SetUINT32(ref MFInterop.MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bps);
+                        try
+                        {
+                            writer.AddStream(aacOut, out audioSinkStream);
+                            writer.SetInputMediaType(audioSinkStream, actualAudioIn, null);
+                            hasAudio = true;
+                            Marshal.ReleaseComObject(aacOut);
+                            aacOut = null;
+                            break;
+                        }
+                        catch
+                        {
+                            if (aacOut != null) { Marshal.ReleaseComObject(aacOut); aacOut = null; }
+                            if (bps == bitrateCandidates[bitrateCandidates.Length - 1]) throw;
+                        }
+                    }
                     Marshal.ReleaseComObject(actualAudioIn);
-                    hasAudio = true;
                 }
                 catch
                 {
@@ -712,7 +738,7 @@ namespace XMWatermark
                     hasAudio = false;
                 }
 
-                var overlay = new WatermarkOverlay((int)outW, (int)outH, watermarkImagePath, watermarkText, position, opacity, scale);
+                var overlay = new WatermarkOverlay((int)outW, (int)outH, watermarkImagePath, watermarkText, position, opacity, scale, ratio);
                 long duration = TryGetDuration(reader);
 
                 writer.BeginWriting();
@@ -881,6 +907,7 @@ namespace XMWatermark
                                 double scale = req.ContainsKey("scale") ? Convert.ToDouble(req["scale"], CultureInfo.InvariantCulture) : 0.28;
                                 string sizePreset = req.ContainsKey("size") ? Convert.ToString(req["size"]) : "original";
                                 int crf = req.ContainsKey("crf") ? Convert.ToInt32(req["crf"], CultureInfo.InvariantCulture) : 23;
+                                string ratio = req.ContainsKey("ratio") ? Convert.ToString(req["ratio"]) : "portrait";
 
                                 Stopwatch sw = Stopwatch.StartNew();
                                 VideoTranscoder.ProcessVideo(
@@ -893,6 +920,7 @@ namespace XMWatermark
                                     scale,
                                     sizePreset,
                                     crf,
+                                    ratio,
                                     pct => Send(new Dictionary<string, object> { { "event", "progress" }, { "id", reqId }, { "progress", pct } }),
                                     () => Cancelled
                                 );
