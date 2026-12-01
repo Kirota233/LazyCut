@@ -22,7 +22,7 @@ export function compareSemver(a, b) {
 }
 
 export function createAutoUpdater({
-  currentVersion = '1.8.10',
+  currentVersion = '1.8.11',
   repo = 'Kirota233/LazyCut',
   downloadDirectory,
   fetcher = globalThis.fetch,

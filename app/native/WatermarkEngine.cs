@@ -99,6 +99,18 @@ namespace XMWatermark
         void GetMaxLength(out uint pcbMaxLength);
     }
 
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("7DC9D5F9-9ED9-44ec-9BBF-0600BB589FBB")]
+    internal interface IMF2DBuffer
+    {
+        void Lock2D(out IntPtr ppbScanline0, out int plPitch);
+        void Unlock2D();
+        void GetScanline0AndPitch(out IntPtr pbScanline0, out int plPitch);
+        void IsContiguousFormat([MarshalAs(UnmanagedType.Bool)] out bool pfIsContiguous);
+        void GetContiguousLength(out uint pcbLength);
+        void ContiguousCopyTo(IntPtr pbDestBuffer, uint cbDestBuffer);
+        void ContiguousCopyFrom(IntPtr pbSrcBuffer, uint cbSrcBuffer);
+    }
+
     [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("c40a00f2-b93a-4d80-ae8c-5a1c634f58e4")]
     internal interface IMFSample : IMFAttributes
     {
@@ -198,6 +210,9 @@ namespace XMWatermark
         public static Guid MF_MT_INTERLACE_MODE = new Guid("e2724bb8-e676-4806-b4b2-a8d6efb44ccd");
         public static Guid MF_MT_AVG_BITRATE = new Guid("20332624-fb0d-4d9e-bd0d-cbf6786c102e");
         public static Guid MF_MT_DEFAULT_STRIDE = new Guid("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
+        public static Guid MF_MT_MINIMUM_DISPLAY_APERTURE = new Guid("d7388766-18fe-48c6-a177-ee894867c8c4");
+        public static Guid MF_MT_GEOMETRIC_APERTURE = new Guid("66758743-7e5f-400d-980a-aa8596c85696");
+        public static Guid MF_MT_VIDEO_ROTATION = new Guid("c380465d-2271-428c-9b83-ecea3b4a85c1");
         public static Guid MF_MT_AUDIO_NUM_CHANNELS = new Guid("37e48bf5-645e-4c5b-89de-ada9e29b696a");
         public static Guid MF_MT_AUDIO_SAMPLES_PER_SECOND = new Guid("5faeeae7-0290-4c31-9e8a-c534f68d9dba");
         public static Guid MF_MT_AUDIO_BITS_PER_SAMPLE = new Guid("f2deb57f-40fa-4764-aa33-ed4f2d1ff669");
@@ -456,6 +471,24 @@ namespace XMWatermark
             g.DrawImage(wm, rect, 0, 0, wm.Width, wm.Height, GraphicsUnit.Pixel, ia);
         }
 
+        public void ApplyToBytes(byte[] frameBytes, int stride)
+        {
+            if (frameBytes == null) return;
+            int maxByteOffset = frameBytes.Length - 4;
+            if (maxByteOffset < 0) return;
+            int len = Pixels.Length;
+            for (int i = 0; i < len; i++)
+            {
+                SparsePixel p = Pixels[i];
+                int offset = p.Y * stride + p.X * 4;
+                if (offset < 0 || offset > maxByteOffset) continue;
+                int inv = p.InvAlpha;
+                frameBytes[offset] = (byte)(p.PremulB + (frameBytes[offset] * inv + 127) / 255);
+                frameBytes[offset + 1] = (byte)(p.PremulG + (frameBytes[offset + 1] * inv + 127) / 255);
+                frameBytes[offset + 2] = (byte)(p.PremulR + (frameBytes[offset + 2] * inv + 127) / 255);
+            }
+        }
+
         public void ApplyToBuffer(IntPtr bufferPtr, uint bufferLen, int stride, bool bottomUp)
         {
             int absStride = Math.Abs(stride);
@@ -544,6 +577,158 @@ namespace XMWatermark
             }
         }
 
+        private static void ReadVideoGeometry(IMFMediaType mt, out uint frameW, out uint frameH, out int stride, out int apX, out int apY, out uint apW, out uint apH)
+        {
+            ulong packedSize;
+            mt.GetUINT64(ref MFInterop.MF_MT_FRAME_SIZE, out packedSize);
+            MFInterop.Unpack2UInt32(packedSize, out frameW, out frameH);
+            stride = (int)(frameW * 4);
+            try
+            {
+                uint uStride;
+                mt.GetUINT32(ref MFInterop.MF_MT_DEFAULT_STRIDE, out uStride);
+                stride = (int)uStride;
+            }
+            catch { }
+
+            apX = 0;
+            apY = 0;
+            apW = frameW;
+            apH = frameH;
+            Guid[] apGuids = new[] { MFInterop.MF_MT_MINIMUM_DISPLAY_APERTURE, MFInterop.MF_MT_GEOMETRIC_APERTURE };
+            for (int i = 0; i < apGuids.Length; i++)
+            {
+                try
+                {
+                    Guid g = apGuids[i];
+                    uint blobSize;
+                    mt.GetBlobSize(ref g, out blobSize);
+                    if (blobSize >= 16)
+                    {
+                        byte[] blob = new byte[blobSize];
+                        uint actual;
+                        mt.GetBlob(ref g, blob, blobSize, out actual);
+                        if (actual >= 16)
+                        {
+                            int x = BitConverter.ToInt16(blob, 2);
+                            int y = BitConverter.ToInt16(blob, 6);
+                            int w = BitConverter.ToInt32(blob, 8);
+                            int h = BitConverter.ToInt32(blob, 12);
+                            if (x >= 0 && y >= 0 && w > 0 && h > 0 && (uint)(x + w) <= frameW && (uint)(y + h) <= frameH)
+                            {
+                                apX = x;
+                                apY = y;
+                                apW = (uint)w;
+                                apH = (uint)h;
+                                break;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private static void CopyDecodedVideoToTopDown(
+            IMFSample srcSample,
+            byte[] dstBytes,
+            int outW,
+            int outH,
+            int dstStride,
+            int srcW,
+            int srcH,
+            int srcStride,
+            int srcApX,
+            int srcApY)
+        {
+            uint bufCount = 0;
+            try { srcSample.GetBufferCount(out bufCount); } catch { }
+            IMFMediaBuffer buf = null;
+            bool gotDirect = false;
+            if (bufCount == 1)
+            {
+                try
+                {
+                    srcSample.GetBufferByIndex(0, out buf);
+                    gotDirect = (buf != null);
+                }
+                catch { }
+            }
+            if (!gotDirect)
+            {
+                srcSample.ConvertToContiguousBuffer(out buf);
+            }
+            try
+            {
+                IMF2DBuffer buf2d = buf as IMF2DBuffer;
+                if (buf2d != null)
+                {
+                    IntPtr scanline0;
+                    int pitch;
+                    buf2d.Lock2D(out scanline0, out pitch);
+                    try
+                    {
+                        int absPitch = Math.Abs(pitch);
+                        int copyW = Math.Min(dstStride, Math.Max(0, absPitch - srcApX * 4));
+                        for (int y = 0; y < outH; y++)
+                        {
+                            IntPtr rowPtr = IntPtr.Add(scanline0, (srcApY + y) * pitch + srcApX * 4);
+                            if (copyW > 0) Marshal.Copy(rowPtr, dstBytes, y * dstStride, copyW);
+                        }
+                    }
+                    finally
+                    {
+                        buf2d.Unlock2D();
+                    }
+                    return;
+                }
+
+                IntPtr ptr;
+                uint maxLen, curLen;
+                buf.Lock(out ptr, out maxLen, out curLen);
+                try
+                {
+                    int absStride = Math.Abs(srcStride);
+                    if (absStride < dstStride) absStride = dstStride;
+                    if (srcH > 0 && curLen > 0)
+                    {
+                        if (curLen != (uint)(srcH * absStride))
+                        {
+                            if (curLen % (uint)srcH == 0 && (int)(curLen / (uint)srcH) >= dstStride)
+                            {
+                                absStride = (int)(curLen / (uint)srcH);
+                            }
+                            else if (outH > 0 && curLen % (uint)outH == 0 && (int)(curLen / (uint)outH) >= dstStride)
+                            {
+                                absStride = (int)(curLen / (uint)outH);
+                            }
+                        }
+                    }
+                    bool bottomUp = srcStride < 0;
+                    int effectiveSrcH = (absStride > 0 && curLen > 0) ? Math.Max(outH, (int)(curLen / (uint)absStride)) : Math.Max(srcH, outH);
+                    int copyW = Math.Min(dstStride, Math.Max(0, absStride - srcApX * 4));
+                    int curLenInt = (int)curLen;
+                    for (int y = 0; y < outH; y++)
+                    {
+                        int srcY = srcApY + y;
+                        int rowIdx = bottomUp ? (effectiveSrcH - 1 - srcY) : srcY;
+                        if (rowIdx < 0 || rowIdx >= effectiveSrcH) continue;
+                        int offset = rowIdx * absStride + srcApX * 4;
+                        if (offset < 0 || offset + copyW > curLenInt) continue;
+                        Marshal.Copy(IntPtr.Add(ptr, offset), dstBytes, y * dstStride, copyW);
+                    }
+                }
+                finally
+                {
+                    buf.Unlock();
+                }
+            }
+            finally
+            {
+                if (buf != null) Marshal.ReleaseComObject(buf);
+            }
+        }
+
         public static void ProcessVideo(
             string inputPath,
             string outputPath,
@@ -568,8 +753,8 @@ namespace XMWatermark
 
             try
             {
-                MFInterop.MFCreateAttributes(out readerAttr, 2);
-                readerAttr.SetUINT32(ref MFInterop.MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
+                MFInterop.MFCreateAttributes(out readerAttr, 1);
+                // Keep reader video processing software-clean so RGB32 frames never suffer driver DXGI stride mismatch
                 readerAttr.SetUINT32(ref MFInterop.MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
 
                 MFInterop.MFCreateSourceReaderFromURL(Path.GetFullPath(inputPath), readerAttr, out reader);
@@ -578,11 +763,12 @@ namespace XMWatermark
 
                 IMFMediaType nativeVideoType;
                 reader.GetNativeMediaType(MFInterop.MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, out nativeVideoType);
-                ulong packedSize;
-                nativeVideoType.GetUINT64(ref MFInterop.MF_MT_FRAME_SIZE, out packedSize);
-                uint inW, inH;
-                MFInterop.Unpack2UInt32(packedSize, out inW, out inH);
+                uint natW, natH, natApW, natApH;
+                int natStride, natApX, natApY;
+                ReadVideoGeometry(nativeVideoType, out natW, out natH, out natStride, out natApX, out natApY, out natApW, out natApH);
 
+                uint rotation = 0;
+                try { nativeVideoType.GetUINT32(ref MFInterop.MF_MT_VIDEO_ROTATION, out rotation); } catch { rotation = 0; }
                 ulong packedRate = MFInterop.Pack2UInt32(30, 1);
                 try { nativeVideoType.GetUINT64(ref MFInterop.MF_MT_FRAME_RATE, out packedRate); } catch { }
                 Marshal.ReleaseComObject(nativeVideoType);
@@ -596,32 +782,16 @@ namespace XMWatermark
 
                 IMFMediaType actualVideoIn;
                 reader.GetCurrentMediaType(MFInterop.MF_SOURCE_READER_FIRST_VIDEO_STREAM, out actualVideoIn);
-                try
-                {
-                    ulong actualPackedSize;
-                    actualVideoIn.GetUINT64(ref MFInterop.MF_MT_FRAME_SIZE, out actualPackedSize);
-                    uint decW, decH;
-                    MFInterop.Unpack2UInt32(actualPackedSize, out decW, out decH);
-                    if (decW > 0 && decH > 0)
-                    {
-                        inW = decW;
-                        inH = decH;
-                    }
-                }
-                catch { }
-                uint outW = (inW / 2) * 2;
-                uint outH = (inH / 2) * 2;
-
-                int defaultStride = (int)(inW * 4);
-                try
-                {
-                    uint uStride;
-                    actualVideoIn.GetUINT32(ref MFInterop.MF_MT_DEFAULT_STRIDE, out uStride);
-                    defaultStride = (int)uStride;
-                }
-                catch { }
-                bool bottomUp = defaultStride < 0;
+                uint srcW, srcH, srcApW, srcApH;
+                int srcStride, srcApX, srcApY;
+                ReadVideoGeometry(actualVideoIn, out srcW, out srcH, out srcStride, out srcApX, out srcApY, out srcApW, out srcApH);
                 Marshal.ReleaseComObject(actualVideoIn);
+
+                uint visW = natApW > 0 ? natApW : (srcApW > 0 ? srcApW : srcW);
+                uint visH = natApH > 0 ? natApH : (srcApH > 0 ? srcApH : srcH);
+                uint outW = (visW / 2) * 2;
+                uint outH = (visH / 2) * 2;
+                int dstStride = (int)(outW * 4);
 
                 // Configure H.264 Output Stream (bitrate scaling aligned with Kirota233/watermarker: 12Mbps / 5Mbps / 2Mbps @ 1080p)
                 double baseBitrate = qualityCrf <= 18 ? 12000000.0 : (qualityCrf >= 28 ? 2000000.0 : 5000000.0);
@@ -649,6 +819,7 @@ namespace XMWatermark
                     videoOut.SetUINT64(ref MFInterop.MF_MT_FRAME_SIZE, MFInterop.Pack2UInt32(outW, outH));
                     videoOut.SetUINT64(ref MFInterop.MF_MT_FRAME_RATE, packedRate);
                     videoOut.SetUINT64(ref MFInterop.MF_MT_PIXEL_ASPECT_RATIO, MFInterop.Pack2UInt32(1, 1));
+                    if (rotation != 0) videoOut.SetUINT32(ref MFInterop.MF_MT_VIDEO_ROTATION, rotation);
 
                     IMFMediaType cleanVideoIn;
                     MFInterop.MFCreateMediaType(out cleanVideoIn);
@@ -658,7 +829,7 @@ namespace XMWatermark
                     cleanVideoIn.SetUINT64(ref MFInterop.MF_MT_FRAME_SIZE, MFInterop.Pack2UInt32(outW, outH));
                     cleanVideoIn.SetUINT64(ref MFInterop.MF_MT_FRAME_RATE, packedRate);
                     cleanVideoIn.SetUINT64(ref MFInterop.MF_MT_PIXEL_ASPECT_RATIO, MFInterop.Pack2UInt32(1, 1));
-                    cleanVideoIn.SetUINT32(ref MFInterop.MF_MT_DEFAULT_STRIDE, (uint)defaultStride);
+                    cleanVideoIn.SetUINT32(ref MFInterop.MF_MT_DEFAULT_STRIDE, (uint)dstStride);
 
                     try
                     {
@@ -740,6 +911,8 @@ namespace XMWatermark
 
                 var overlay = new WatermarkOverlay((int)outW, (int)outH, watermarkImagePath, watermarkText, position, opacity, scale, ratio);
                 long duration = TryGetDuration(reader);
+                uint outBufLen = (uint)(dstStride * (int)outH);
+                byte[] frameBytes = new byte[outBufLen];
 
                 writer.BeginWriting();
 
@@ -761,6 +934,18 @@ namespace XMWatermark
                     IMFSample sample;
                     reader.ReadSample(streamToRead, 0, out actualStream, out flags, out timestamp, out sample);
 
+                    if (readVideo && (flags & MFInterop.MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) != 0)
+                    {
+                        try
+                        {
+                            IMFMediaType changedType;
+                            reader.GetCurrentMediaType(MFInterop.MF_SOURCE_READER_FIRST_VIDEO_STREAM, out changedType);
+                            ReadVideoGeometry(changedType, out srcW, out srcH, out srcStride, out srcApX, out srcApY, out srcApW, out srcApH);
+                            Marshal.ReleaseComObject(changedType);
+                        }
+                        catch { }
+                    }
+
                     if ((flags & MFInterop.MF_SOURCE_READERF_ENDOFSTREAM) != 0)
                     {
                         if (readVideo) videoDone = true;
@@ -776,27 +961,42 @@ namespace XMWatermark
                         if (readVideo)
                         {
                             nextVideoPts = timestamp;
-                            IMFMediaBuffer buf;
-                            sample.ConvertToContiguousBuffer(out buf);
+                            long sampleTime = timestamp;
+                            long sampleDuration = 0;
+                            try { sample.GetSampleTime(out sampleTime); } catch { sampleTime = timestamp; }
+                            try { sample.GetSampleDuration(out sampleDuration); } catch { sampleDuration = 0; }
+
+                            CopyDecodedVideoToTopDown(sample, frameBytes, (int)outW, (int)outH, dstStride, (int)srcW, (int)srcH, srcStride, srcApX, srcApY);
+                            overlay.ApplyToBytes(frameBytes, dstStride);
+
+                            IMFSample outSample = null;
+                            IMFMediaBuffer outBuf = null;
                             try
                             {
-                                IntPtr ptr;
-                                uint maxLen, curLen;
-                                buf.Lock(out ptr, out maxLen, out curLen);
+                                MFInterop.MFCreateSample(out outSample);
+                                MFInterop.MFCreateMemoryBuffer(outBufLen, out outBuf);
+                                IntPtr dstPtr;
+                                uint dstMax, dstCur;
+                                outBuf.Lock(out dstPtr, out dstMax, out dstCur);
                                 try
                                 {
-                                    overlay.ApplyToBuffer(ptr, curLen, defaultStride, bottomUp);
+                                    Marshal.Copy(frameBytes, 0, dstPtr, frameBytes.Length);
                                 }
                                 finally
                                 {
-                                    buf.Unlock();
+                                    outBuf.Unlock();
                                 }
+                                outBuf.SetCurrentLength(outBufLen);
+                                outSample.AddBuffer(outBuf);
+                                outSample.SetSampleTime(sampleTime);
+                                if (sampleDuration > 0) outSample.SetSampleDuration(sampleDuration);
+                                writer.WriteSample(videoSinkStream, outSample);
                             }
                             finally
                             {
-                                Marshal.ReleaseComObject(buf);
+                                if (outBuf != null) Marshal.ReleaseComObject(outBuf);
+                                if (outSample != null) Marshal.ReleaseComObject(outSample);
                             }
-                            writer.WriteSample(videoSinkStream, sample);
 
                             if (duration > 0)
                             {

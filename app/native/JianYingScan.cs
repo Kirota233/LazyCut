@@ -447,6 +447,8 @@ bounds 紧贴每张草稿缩略图封面本身，不包含底部文字标题与�
                 if (!quiet) throw new InvalidOperationException("已保存的草稿坐标为空，请重新识别一次。");
                 return false;
             }
+            int repairedCount;
+            loaded = RepairDraftGridHoles(loaded, box, out repairedCount);
             var scope = new DraftScope
             {
                 Box = box,
@@ -460,6 +462,11 @@ bounds 紧贴每张草稿缩略图封面本身，不包含底部文字标题与�
                 _drafts = loaded;
                 _draftScope = scope;
                 _queue = loaded.Select(d => new Dictionary<string, object> { { "name", d.Item3 }, { "st", "待处理" } }).ToList();
+            }
+            if (repairedCount > 0)
+            {
+                SaveDraftGridCoords(loaded, scope);
+                Log("已自动补全 " + repairedCount + " 个缺失的草稿网格坐标槽位");
             }
             return true;
         }
@@ -483,6 +490,125 @@ bounds 紧贴每张草稿缩略图封面本身，不包含底部文字标题与�
             lock (_lock) { count = _drafts.Count; _status = "已复用 " + count + " 个草稿坐标"; }
             Log("已载入复用草稿坐标：共 " + count + " 个草稿");
         }
+    }
+
+    private static double MedianDouble(List<double> values)
+    {
+        if (values == null || values.Count == 0) return 0.0;
+        var sorted = new List<double>(values);
+        sorted.Sort();
+        int mid = sorted.Count / 2;
+        return (sorted.Count % 2 == 1) ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
+    }
+
+    private static List<Tuple<int, int, string>> RepairDraftGridHoles(List<Tuple<int, int, string>> drafts, Rectangle box, out int repairedCount)
+    {
+        repairedCount = 0;
+        if (drafts == null || drafts.Count < 3) return drafts;
+        // Only auto-repair local grid scans (names like "草稿 #01 (第1行·第1列)")
+        if (!drafts.All(d => d.Item3 != null && d.Item3.StartsWith("草稿 #", StringComparison.Ordinal))) return drafts;
+
+        var rows = new List<List<Tuple<int, int, string>>>();
+        foreach (var item in drafts.OrderBy(d => d.Item2).ThenBy(d => d.Item1))
+        {
+            List<Tuple<int, int, string>> matched = null;
+            foreach (var r in rows)
+            {
+                if (Math.Abs(item.Item2 - r[0].Item2) <= 30)
+                {
+                    matched = r;
+                    break;
+                }
+            }
+            if (matched == null)
+            {
+                matched = new List<Tuple<int, int, string>>();
+                rows.Add(matched);
+            }
+            matched.Add(item);
+        }
+
+        var rawDxs = new List<double>();
+        foreach (var r in rows)
+        {
+            var sorted = r.OrderBy(p => p.Item1).ToList();
+            for (int i = 1; i < sorted.Count; i++)
+            {
+                double dx = sorted[i].Item1 - sorted[i - 1].Item1;
+                if (dx >= 28 && dx <= 420) rawDxs.Add(dx);
+            }
+        }
+        if (rawDxs.Count < 2) return drafts;
+
+        rawDxs.Sort();
+        double baseDx = rawDxs[Math.Min(rawDxs.Count - 1, Math.Max(0, rawDxs.Count / 6))];
+        var unitDxs = rawDxs.Where(d => d >= baseDx * 0.85 && d <= baseDx * 1.18).ToList();
+        if (unitDxs.Count < 2) return drafts;
+        double pitchX = MedianDouble(unitDxs);
+        if (pitchX < 28) return drafts;
+
+        double minX = drafts.Min(d => d.Item1);
+        var x0Candidates = new List<double>();
+        foreach (var d in drafts)
+        {
+            int col = (int)Math.Round((d.Item1 - minX) / pitchX);
+            if (col < 0) continue;
+            double err = Math.Abs((d.Item1 - minX) - col * pitchX);
+            if (err <= pitchX * 0.20) x0Candidates.Add(d.Item1 - col * pitchX);
+        }
+        if (x0Candidates.Count < drafts.Count / 2) return drafts;
+        double gridX0 = MedianDouble(x0Candidates);
+
+        // Verify all existing cards sit cleanly on the uniform grid before interpolating
+        foreach (var d in drafts)
+        {
+            int col = (int)Math.Round((d.Item1 - gridX0) / pitchX);
+            if (col < 0 || Math.Abs((d.Item1 - gridX0) - col * pitchX) > pitchX * 0.22)
+            {
+                return drafts;
+            }
+        }
+
+        var result = new List<Tuple<int, int, string>>();
+        int globalIdx = 1;
+        int added = 0;
+        for (int rowIdx = 0; rowIdx < rows.Count; rowIdx++)
+        {
+            var sortedRow = rows[rowIdx].OrderBy(p => p.Item1).ToList();
+            int rowY = (int)Math.Round(MedianDouble(sortedRow.Select(p => (double)p.Item2).ToList()));
+            var existingByCol = new Dictionary<int, Tuple<int, int, string>>();
+            int maxCol = 0;
+            foreach (var p in sortedRow)
+            {
+                int col = (int)Math.Round((p.Item1 - gridX0) / pitchX);
+                if (col < 0) col = 0;
+                if (!existingByCol.ContainsKey(col)) existingByCol[col] = p;
+                if (col > maxCol) maxCol = col;
+            }
+            for (int col = 0; col <= maxCol; col++)
+            {
+                int cx;
+                int cy;
+                Tuple<int, int, string> existing;
+                if (existingByCol.TryGetValue(col, out existing))
+                {
+                    cx = existing.Item1;
+                    cy = existing.Item2;
+                }
+                else
+                {
+                    cx = (int)Math.Round(gridX0 + col * pitchX);
+                    cy = rowY;
+                    if (!box.Contains(cx, cy)) continue;
+                    added++;
+                }
+                string label = string.Format(CultureInfo.InvariantCulture, "草稿 #{0:D2} (第{1}行·第{2}列)", globalIdx, rowIdx + 1, col + 1);
+                result.Add(Tuple.Create(cx, cy, label));
+                globalIdx++;
+            }
+        }
+        repairedCount = added;
+        return added > 0 ? result : drafts;
     }
 
     private static List<Tuple<int, int, string>> DetectDraftCardsLocal(Bitmap sourceBitmap)
@@ -682,19 +808,129 @@ bounds 紧贴每张草稿缩略图封面本身，不包含底部文字标题与�
                 matchedRow.Add(rect);
             }
 
+            // Regularize onto a uniform horizontal grid so dark/low-contrast thumbnails
+            // (matching the #1c1c1c background) never leave a hole in a row.
+            double cardW = MedianDouble(rawCards.Select(r => (double)r.Width).ToList());
+            double cardH = MedianDouble(rawCards.Select(r => (double)r.Height).ToList());
+            var adjDxs = new List<double>();
+            foreach (var rList in rows)
+            {
+                var s = rList.OrderBy(r => r.Left).ToList();
+                for (int i = 1; i < s.Count; i++)
+                {
+                    double c0 = s[i - 1].Left + s[i - 1].Width * 0.5;
+                    double c1 = s[i].Left + s[i].Width * 0.5;
+                    double dx = c1 - c0;
+                    if (dx >= cardW * 0.95 && dx <= cardW * 1.55) adjDxs.Add(dx);
+                }
+            }
+            double pitchX = adjDxs.Count > 0 ? MedianDouble(adjDxs) : (cardW * 1.12);
+            double minCx = rawCards.Min(r => r.Left + r.Width * 0.5);
+            var x0Samples = new List<double>();
+            foreach (var r in rawCards)
+            {
+                double cx = r.Left + r.Width * 0.5;
+                int col = (int)Math.Round((cx - minCx) / pitchX);
+                if (col < 0) col = 0;
+                double err = Math.Abs((cx - minCx) - col * pitchX);
+                if (err <= pitchX * 0.22) x0Samples.Add(cx - col * pitchX);
+            }
+            double gridX0 = x0Samples.Count > 0 ? MedianDouble(x0Samples) : minCx;
+            int bgLuma = (bgR + bgG + bgB) / 3;
+
+            Func<int, int, bool> slotHasCardContent = (slotCx, slotCy) =>
+            {
+                int halfW = Math.Max(4, (int)Math.Round(cardW * 0.45));
+                int halfH = Math.Max(4, (int)Math.Round(cardH * 0.45));
+                int sx0 = Math.Max(xMin, slotCx - halfW);
+                int sx1 = Math.Min(xMax - 1, slotCx + halfW);
+                int sy0 = Math.Max(yMin, slotCy - halfH);
+                int sy1 = Math.Min(yMax - 1, slotCy + halfH);
+                if (sx1 <= sx0 || sy1 <= sy0) return false;
+
+                int thumbNonBg = 0;
+                int thumbTotal = 0;
+                for (int y = sy0; y <= sy1; y += 2)
+                {
+                    int rowOff = y * stride;
+                    for (int x = sx0; x <= sx1; x += 2)
+                    {
+                        int off = rowOff + x * 3;
+                        int d = Math.Abs(pixels[off + 2] - bgR) + Math.Abs(pixels[off + 1] - bgG) + Math.Abs(pixels[off] - bgB);
+                        if (d > 15) thumbNonBg++;
+                        thumbTotal++;
+                    }
+                }
+                if (thumbTotal > 0 && thumbNonBg * 100 >= thumbTotal * 8) return true;
+
+                // Even if the thumbnail is solid dark gray matching the background,
+                // Jianying always renders light title/size text directly underneath.
+                int capY0 = Math.Min(h - 1, slotCy + (int)Math.Round(cardH * 0.52));
+                int capY1 = Math.Min(h - 1, slotCy + (int)Math.Round(cardH * 0.98));
+                int brightTextPx = 0;
+                int minBrightNeed = Math.Max(8, (int)Math.Round(cardW * 0.22));
+                for (int y = capY0; y <= capY1; y++)
+                {
+                    int rowOff = y * stride;
+                    for (int x = sx0; x <= sx1; x++)
+                    {
+                        int off = rowOff + x * 3;
+                        int luma = (pixels[off + 2] + pixels[off + 1] + pixels[off]) / 3;
+                        if (luma >= bgLuma + 28) brightTextPx++;
+                    }
+                }
+                return brightTextPx >= minBrightNeed;
+            };
+
             var drafts = new List<Tuple<int, int, string>>();
             int globalIdx = 1;
+            int maxGlobalCols = 0;
             for (int rowIdx = 0; rowIdx < rows.Count; rowIdx++)
             {
                 var sortedRow = rows[rowIdx].OrderBy(r => r.Left).ToList();
-                for (int colIdx = 0; colIdx < sortedRow.Count; colIdx++)
+                int rowCy = (int)Math.Round(MedianDouble(sortedRow.Select(r => r.Top + r.Height * 0.5).ToList()));
+
+                if (pitchX >= cardW * 0.95 && rawCards.Count >= 2)
                 {
-                    Rectangle card = sortedRow[colIdx];
-                    int cx = card.Left + card.Width / 2;
-                    int cy = card.Top + card.Height / 2;
-                    string label = string.Format(CultureInfo.InvariantCulture, "草稿 #{0:D2} (第{1}行·第{2}列)", globalIdx, rowIdx + 1, colIdx + 1);
-                    drafts.Add(Tuple.Create(cx, cy, label));
-                    globalIdx++;
+                    int maxCol = 0;
+                    foreach (var card in sortedRow)
+                    {
+                        int col = (int)Math.Round(((card.Left + card.Width * 0.5) - gridX0) / pitchX);
+                        if (col > maxCol) maxCol = col;
+                    }
+                    // Probe trailing dark-thumbnail cards right after maxCol
+                    int probeCol = maxCol + 1;
+                    while (true)
+                    {
+                        int probeCx = (int)Math.Round(gridX0 + probeCol * pitchX);
+                        if (probeCx + cardW * 0.45 > xMax) break;
+                        if (rowIdx > 0 && maxGlobalCols > 0 && probeCol >= maxGlobalCols) break;
+                        if (!slotHasCardContent(probeCx, rowCy)) break;
+                        maxCol = probeCol;
+                        probeCol++;
+                    }
+                    if (rowIdx == 0) maxGlobalCols = maxCol + 1;
+
+                    for (int col = 0; col <= maxCol; col++)
+                    {
+                        int cx = (int)Math.Round(gridX0 + col * pitchX);
+                        if (cx < xMin || cx >= xMax) continue;
+                        string label = string.Format(CultureInfo.InvariantCulture, "草稿 #{0:D2} (第{1}行·第{2}列)", globalIdx, rowIdx + 1, col + 1);
+                        drafts.Add(Tuple.Create(cx, rowCy, label));
+                        globalIdx++;
+                    }
+                }
+                else
+                {
+                    for (int colIdx = 0; colIdx < sortedRow.Count; colIdx++)
+                    {
+                        Rectangle card = sortedRow[colIdx];
+                        int cx = card.Left + card.Width / 2;
+                        int cy = card.Top + card.Height / 2;
+                        string label = string.Format(CultureInfo.InvariantCulture, "草稿 #{0:D2} (第{1}行·第{2}列)", globalIdx, rowIdx + 1, colIdx + 1);
+                        drafts.Add(Tuple.Create(cx, cy, label));
+                        globalIdx++;
+                    }
                 }
             }
             return drafts;

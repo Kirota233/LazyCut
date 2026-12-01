@@ -1,3 +1,14 @@
+# LazyCut 1.8.11 更新日志
+
+## 1. 修复样片水印输出视频斜纹花屏问题
+- **修复非 16 像素对齐分辨率的解码行距错位（`WatermarkEngine.cs`）**：新增 `IMF2DBuffer.Lock2D` 与显示有效区（`MF_MT_MINIMUM_DISPLAY_APERTURE` / `MF_MT_GEOMETRIC_APERTURE`）读取，处理 `MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED` 动态格式变化，并将解码帧规范化拷贝为紧凑自顶向下 `RGB32` 帧后再叠加水印写入编码器，彻底消除 `1080×1920`、`1920×1080`、`540×960` 等视频输出时的斜纹花屏。
+
+## 2. 修复免 AI 草稿坐标识别与复用时偶发漏格问题
+- **增强免 AI 网格识别稳定性（`DetectDraftCardsLocal`）**：引入全局等距水平网格对齐与行内空洞补全，并结合缩略图下方标题文字区校验，彻底解决暗色/低对比度草稿封面被误漏导致点击不到对应集数（如第 1 行第 11 列）的问题。
+- **自动修复已有复用坐标文件（`RepairDraftGridHoles`）**：载入本地 `draft_grid_coords.json` 时自动检测并补全历史遗留的缺失槽位并写回磁盘，无需手动重扫即可恢复完整队列。
+
+---
+
 # LazyCut 1.8.10 更新日志
 
 ## 1. 同步 watermarker 最新水印图、横竖屏比例选择与单版本 Release 发布说明
