@@ -104,13 +104,27 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $ver = "${{ steps.meta.outputs.version }}"
           $tag = "${{ steps.meta.outputs.tag }}"
-          $setup = "artifacts/release/LazyCut-${{ steps.meta.outputs.version }}-Windows-x64-Setup.exe"
+          $setup = "artifacts/release/LazyCut-$ver-Windows-x64-Setup.exe"
           $sums = "artifacts/release/SHA256SUMS.txt"
+          $changelog = Get-Content CHANGELOG.md -Raw -Encoding UTF8
+          $escapedVer = [regex]::Escape($ver)
+          $notes = ""
+          if ($changelog -match "(?ms)(^#[^\r\n]*?\b$escapedVer\b[^\r\n]*\r?\n.*?)(?=^\s*---\s*\r?$|^#\s+|\z)") {
+            $notes = $Matches[1].Trim()
+          } elseif ($changelog -match "(?ms)(^#[^\r\n]*\r?\n.*?)(?=^\s*---\s*\r?$|^#\s+|\z)") {
+            $notes = $Matches[1].Trim()
+          }
+          if ([string]::IsNullOrWhiteSpace($notes)) {
+            $notes = "LazyCut $tag"
+          }
+          $notesFile = "artifacts/release/RELEASE_NOTES.md"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) $notesFile), $notes + "`n", (New-Object System.Text.UTF8Encoding($false)))
           gh release view $tag > $null 2>&1
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $setup $sums --clobber
-            gh release edit $tag --title "LazyCut $tag" --notes-file CHANGELOG.md
+            gh release edit $tag --title "LazyCut $tag" --notes-file $notesFile
           } else {
-            gh release create $tag $setup $sums --target "${{ github.sha }}" --title "LazyCut $tag" --notes-file CHANGELOG.md
+            gh release create $tag $setup $sums --target "${{ github.sha }}" --title "LazyCut $tag" --notes-file $notesFile
           }

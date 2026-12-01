@@ -1,3 +1,12 @@
+# LazyCut 1.8.10 更新日志
+
+## 1. 同步 watermarker 最新水印图、横竖屏比例选择与单版本 Release 发布说明
+- **同步 `Kirota233/watermarker` 最新竖屏与横屏水印图**：更新竖屏水印 `watermark.png`（`1080×1920`，30% 不透明度）并新增横屏斜纹水印 `watermark-landscape.png`（`1920×1080`，50% 不透明度）。
+- **新增水印比例选择与高码率 AAC 转码**：主窗口「样片水印」与桌面悬浮窗均支持 **竖屏 (9:16) / 横屏 (16:9) / 自动匹配**（默认竖屏），同步原生引擎全画幅缩放覆盖与 192kbps AAC 音频转码（兼容回退 128kbps）。
+- **优化 GitHub Release 发布说明**：自动从 `CHANGELOG.md` 仅提取当前版本更新记录作为 Release 说明，不再附带历史版本内容。
+
+---
+
 # LazyCut 1.8.9 更新日志
 
 ## 1. 同步 Kirota233/watermarker 最新水印图片与横竖屏比例逻辑
