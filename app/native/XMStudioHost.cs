@@ -80,15 +80,21 @@ namespace XMStudioHost
         public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
         public const int SW_SHOWNOACTIVATE = 4;
+        public const uint WDA_NONE = 0x00000000;
         public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
 
         [DllImport("user32.dll")]
         public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
 
-        public static void ExcludeFromCapture(IntPtr handle)
+        public static void SetCaptureExcluded(IntPtr handle, bool excluded)
         {
             if (handle == IntPtr.Zero) return;
-            try { SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE); } catch { }
+            try { SetWindowDisplayAffinity(handle, excluded ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE); } catch { }
+        }
+
+        public static void ExcludeFromCapture(IntPtr handle)
+        {
+            SetCaptureExcluded(handle, true);
         }
 
         public static Rectangle ClampBoundsToScreen(Rectangle bounds, Point? anchorPoint = null)
@@ -634,7 +640,6 @@ namespace XMStudioHost
             FormClosed += (_, __) => { try { if (_deferredGifTimer != null) _deferredGifTimer.Dispose(); } catch { } };
             Win32.DisableBorderAndShadow(Handle);
             RenderLayered();
-            Win32.ExcludeFromCapture(Handle);
         }
 
         protected override void OnVisibleChanged(EventArgs e)
@@ -1733,7 +1738,6 @@ namespace XMStudioHost
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            Win32.ExcludeFromCapture(Handle);
         }
 
         protected override void WndProc(ref Message m)
@@ -1917,7 +1921,6 @@ namespace XMStudioHost
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            Win32.ExcludeFromCapture(Handle);
         }
 
         public RecordingGuidePopupForm(Icon appIcon)
@@ -2129,7 +2132,7 @@ namespace XMStudioHost
 
     internal sealed partial class StudioAppContext : ApplicationContext
     {
-        public const string CurrentVersion = "1.8.11";
+        public const string CurrentVersion = "1.8.12";
         public const int AppPort = 37651;
         private readonly string _baseDir;
         private readonly string _userDataDir;
@@ -2288,7 +2291,8 @@ namespace XMStudioHost
                     }
                     else if (evName == "scan-capture" && ev.ContainsKey("id"))
                     {
-                        RunOnUi(() => EnsureFloatingWindowsExcludedFromCapture(), true);
+                        RunOnUi(() => SetFloatingWindowsCaptureExcluded(true), true);
+                        Thread.Sleep(35);
                         object capId = ev["id"];
                         var unused = _jianyingRpc.CallAsync(new Dictionary<string, object>
                         {
@@ -2296,9 +2300,9 @@ namespace XMStudioHost
                             { "args", new Dictionary<string, object> { { "id", capId }, { "error", "" } } }
                         });
                     }
-                    else if (evName == "scan-captured")
+                    else if (evName == "scan-captured" || evName == "recording-captured")
                     {
-                        // 悬浮窗保持常驻，无需恢复
+                        RunOnUi(() => SetFloatingWindowsCaptureExcluded(false), false);
                     }
                     else if (evName == "extract-progress")
                     {
@@ -2340,6 +2344,7 @@ namespace XMStudioHost
                             }
                             if (stage == "complete" || stage == "error" || stage == "cancelled")
                             {
+                                SetFloatingWindowsCaptureExcluded(false);
                                 HideRecordingPopup();
                             }
                             else
@@ -2360,7 +2365,8 @@ namespace XMStudioHost
                     }
                     else if (evName == "recording-capture" && ev.ContainsKey("id") && ev.ContainsKey("token"))
                     {
-                        RunOnUi(() => EnsureFloatingWindowsExcludedFromCapture(), true);
+                        RunOnUi(() => SetFloatingWindowsCaptureExcluded(true), true);
+                        Thread.Sleep(35);
                         var unused = _jianyingRpc.CallAsync(new Dictionary<string, object>
                         {
                             { "action", "recording_capture_ready" },
@@ -3712,7 +3718,6 @@ namespace XMStudioHost
                             Icon = LoadAppIcon(),
                         };
                         Win32.EnableRoundedAndDark(_panelForm.Handle, true);
-                        Win32.ExcludeFromCapture(_panelForm.Handle);
                         _panelWebView = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Transparent };
                         _panelForm.Controls.Add(_panelWebView);
                     }
@@ -4325,16 +4330,16 @@ namespace XMStudioHost
             catch { }
         }
 
-        private void EnsureFloatingWindowsExcludedFromCapture()
+        private void SetFloatingWindowsCaptureExcluded(bool excluded)
         {
             try
             {
                 if (_orbForm != null && !_orbForm.IsDisposed && _orbForm.IsHandleCreated)
-                    Win32.ExcludeFromCapture(_orbForm.Handle);
+                    Win32.SetCaptureExcluded(_orbForm.Handle, excluded);
                 if (_panelForm != null && !_panelForm.IsDisposed && _panelForm.IsHandleCreated)
-                    Win32.ExcludeFromCapture(_panelForm.Handle);
+                    Win32.SetCaptureExcluded(_panelForm.Handle, excluded);
                 if (_recordingPopupForm != null && !_recordingPopupForm.IsDisposed && _recordingPopupForm.IsHandleCreated)
-                    Win32.ExcludeFromCapture(_recordingPopupForm.Handle);
+                    Win32.SetCaptureExcluded(_recordingPopupForm.Handle, excluded);
             }
             catch { }
         }
@@ -4348,6 +4353,7 @@ namespace XMStudioHost
         private void RestorePanelAfterScan()
         {
             _panelHiddenForScan = false;
+            RunOnUi(() => SetFloatingWindowsCaptureExcluded(false), false);
         }
 
         private string ResolveMusicDragPath(Dictionary<string, object> payload)

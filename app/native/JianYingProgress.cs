@@ -100,7 +100,11 @@ internal sealed partial class JianYingEngine
                     }
                 }
             }
-            finally { lock (_lock) { if (_recordingCapture == ack) _recordingCapture = null; } }
+            finally
+            {
+                lock (_lock) { if (_recordingCapture == ack) _recordingCapture = null; }
+                try { Send(new Dictionary<string, object> { { "event", "recording-captured" } }); } catch { }
+            }
         });
     }
 

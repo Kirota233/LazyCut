@@ -1,3 +1,10 @@
+# LazyCut 1.8.12 更新日志
+
+## 1. 修复远程控制下悬浮窗不可见问题
+- **将悬浮窗防截屏属性（`WDA_EXCLUDEFROMCAPTURE`）由常驻改为仅截图瞬间临时开启**：此前小猫悬浮球、悬浮窗面板与录制提示窗在创建时默认常驻开启 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`，导致 ToDesk、向日葵、Parsec、RustDesk 等远控与录屏画面中完全看不到悬浮窗。现改为平时保持 `WDA_NONE`（远控完全可见），仅在剪映草稿识别（`scan-capture`）及录制按钮截屏（`recording-capture`）的瞬间临时排除并在完成后立即恢复。
+
+---
+
 # LazyCut 1.8.11 更新日志
 
 ## 1. 修复样片水印输出视频斜纹花屏问题
