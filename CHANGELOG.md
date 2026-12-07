@@ -1,3 +1,11 @@
+# LazyCut 1.8.13 更新日志
+
+## 1. LazyCut 与「小马剪辑台 / XM剪辑台」安装目录及运行环境完全独立隔离
+- **独立默认安装目录与注册表项（`setup.nsi`）**：默认安装路径改为 `%LOCALAPPDATA%\Programs\LazyCut`，注册表键与卸载项独立为 `HKCU\Software\LazyCut`、`Uninstall\LazyCut`，安装标识改为 `lazycut-install.id`，安装与卸载不再读取、覆盖或删除原版「小马剪辑台 / XM剪辑台」的安装目录、桌面/开始菜单快捷方式及卸载信息。
+- **独立数据目录、本地端口与单实例互斥锁（`XMStudioHost.cs`）**：本地 HTTP 端口改为 `37659`、单实例互斥锁改为 `Global\LazyCut_SingleInstance`，用户数据固定存放于 `%APPDATA%\LazyCut`（首次启动若尚未初始化且存在旧版配置，会自动无损复制 JSON 配置与坐标模板，不锁定原版 WebView2 缓存），支持与原版小马剪辑台同机并存及同时运行。
+
+---
+
 # LazyCut 1.8.12 更新日志
 
 ## 1. 修复远程控制下悬浮窗不可见问题

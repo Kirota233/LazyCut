@@ -2132,8 +2132,8 @@ namespace XMStudioHost
 
     internal sealed partial class StudioAppContext : ApplicationContext
     {
-        public const string CurrentVersion = "1.8.12";
-        public const int AppPort = 37651;
+        public const string CurrentVersion = "1.8.13";
+        public const int AppPort = 37659;
         private readonly string _baseDir;
         private readonly string _userDataDir;
         private readonly string _clientDir;
@@ -2238,8 +2238,13 @@ namespace XMStudioHost
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             string legacyDataDir = Path.Combine(appData, "XM剪辑台");
             string newDataDir = Path.Combine(appData, "LazyCut");
-            _userDataDir = (Directory.Exists(legacyDataDir) && !Directory.Exists(newDataDir)) ? legacyDataDir : newDataDir;
+            bool firstLazyCutInit = !Directory.Exists(newDataDir);
+            _userDataDir = newDataDir;
             Directory.CreateDirectory(_userDataDir);
+            if (firstLazyCutInit && Directory.Exists(legacyDataDir))
+            {
+                MigrateLegacyJsonSettings(legacyDataDir, newDataDir);
+            }
 
             _clientDir = ResolveExistingDir(
                 Path.Combine(_baseDir, "resources", "client"),
@@ -5001,6 +5006,38 @@ namespace XMStudioHost
             }
         }
 
+        private static void MigrateLegacyJsonSettings(string srcDir, string dstDir)
+        {
+            try
+            {
+                string[] rootFiles = new[] { "music-library.json", "watermark-settings.json", "providers-cache.json", "companion_bounds.json", "quick-launch.json" };
+                foreach (string f in rootFiles)
+                {
+                    string s = Path.Combine(srcDir, f);
+                    string d = Path.Combine(dstDir, f);
+                    if (File.Exists(s) && !File.Exists(d))
+                    {
+                        try { File.Copy(s, d, false); } catch { }
+                    }
+                }
+                string srcJy = Path.Combine(srcDir, "jianying-ai");
+                if (Directory.Exists(srcJy))
+                {
+                    string dstJy = Path.Combine(dstDir, "jianying-ai");
+                    Directory.CreateDirectory(dstJy);
+                    foreach (string s in Directory.GetFiles(srcJy, "*.json"))
+                    {
+                        string d = Path.Combine(dstJy, Path.GetFileName(s));
+                        if (!File.Exists(d))
+                        {
+                            try { File.Copy(s, d, false); } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
         private void LoadSavedSettings()
         {
             try
@@ -5123,7 +5160,7 @@ namespace XMStudioHost
         {
             Win32.SetProcessDPIAware();
             bool createdNew;
-            using (var mutex = new Mutex(true, "Global\\XiaomaEditingStudio_SingleInstance", out createdNew))
+            using (var mutex = new Mutex(true, "Global\\LazyCut_SingleInstance", out createdNew))
             {
                 if (!createdNew)
                 {

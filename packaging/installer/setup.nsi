@@ -9,7 +9,7 @@ Unicode true
 Name "LazyCut"
 OutFile "${OUTPUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\LazyCut"
-InstallDirRegKey HKCU "Software\Xiaoma\EditingStudio" "InstallLocation"
+InstallDirRegKey HKCU "Software\LazyCut" "InstallLocation"
 RequestExecutionLevel user
 ManifestSupportedOS all
 ManifestDPIAware true
@@ -27,9 +27,9 @@ VIAddVersionKey /LANG=2052 "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey /LANG=2052 "CompanyName" "LazyCut"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "LazyCut"
 
-!define PRODUCT_KEY "Software\Xiaoma\EditingStudio"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\XiaomaEditingStudio"
-!define INSTALL_ID "xiaoma-editing-studio-482e9a36-9698-45e1-b24e-d2e8d9042885"
+!define PRODUCT_KEY "Software\LazyCut"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LazyCut"
+!define INSTALL_ID "lazycut-desktop-6d3c1f92-4a8e-4e7b-b3d1-9c5f2e8a7104"
 !define MUI_ICON "${APP_ICON}"
 !define MUI_UNICON "${APP_ICON}"
 !define MUI_ABORTWARNING
@@ -82,7 +82,7 @@ Function ValidateDirectory
     SetErrorLevel 2
     Abort
   ${EndIf}
-  IfFileExists "$INSTDIR\xiaoma-install.id" checkMarker 0
+  IfFileExists "$INSTDIR\lazycut-install.id" checkMarker 0
   FindFirst $0 $1 "$INSTDIR\*"
   directoryLoop:
     StrCmp $1 "" directoryEmpty
@@ -98,7 +98,7 @@ Function ValidateDirectory
     Return
   checkMarker:
     ClearErrors
-    FileOpen $0 "$INSTDIR\xiaoma-install.id" r
+    FileOpen $0 "$INSTDIR\lazycut-install.id" r
     IfErrors invalidDirectory
     FileRead $0 $1
     FileClose $0
@@ -112,17 +112,9 @@ FunctionEnd
 
 !macro CHECK_APP_CLOSED PREFIX
 Function ${PREFIX}CheckAppClosed
-  nsExec::ExecToStack 'taskkill /F /IM PeriodKeeper.exe /IM JianYingEngine.exe /IM WatermarkEngine.exe'
-  Pop $0
-  Pop $0
-  IfFileExists "$INSTDIR\LazyCut.exe" 0 checkLegacyExe
+  IfFileExists "$INSTDIR\LazyCut.exe" 0 appClosed
   retryClose:
     System::Call 'kernel32::CreateFileW(w "$INSTDIR\LazyCut.exe", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
-    IntCmp $0 -1 appInUse
-    System::Call 'kernel32::CloseHandle(p r0)'
-  checkLegacyExe:
-    IfFileExists "$INSTDIR\小马剪辑台.exe" 0 appClosed
-    System::Call 'kernel32::CreateFileW(w "$INSTDIR\小马剪辑台.exe", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p.r0'
     IntCmp $0 -1 appInUse
     System::Call 'kernel32::CloseHandle(p r0)'
     Goto appClosed
@@ -152,13 +144,10 @@ Section "LazyCut（必选）" MainSection
   Delete "$INSTDIR\*.html"
   Delete "$INSTDIR\*.txt"
   Delete "$INSTDIR\*.exe"
-  ; Clean stale cached engine binaries in AppData (preserves user settings, templates, scripts, and music)
-  RMDir /r "$APPDATA\xm-editing-studio\jianying-ai\engine"
-  RMDir /r "$APPDATA\XM剪辑台\jianying-ai\engine"
+  ; Clean stale cached engine binaries in LazyCut AppData (never touches XM剪辑台)
   RMDir /r "$APPDATA\LazyCut\jianying-ai\engine"
-  RMDir /r "$APPDATA\xm-editing-studio-source\jianying-ai\engine"
   SetOutPath "$INSTDIR"
-  FileOpen $0 "$INSTDIR\xiaoma-install.id" w
+  FileOpen $0 "$INSTDIR\lazycut-install.id" w
   FileWrite $0 "${INSTALL_ID}"
   FileClose $0
   SetOverwrite on
@@ -176,8 +165,6 @@ Section "LazyCut（必选）" MainSection
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" ${INSTALLED_SIZE_KB}
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
-  Delete "$DESKTOP\XM剪辑台.lnk"
-  RMDir /r "$SMPROGRAMS\XM剪辑台"
   CreateDirectory "$SMPROGRAMS\LazyCut"
   CreateShortcut "$SMPROGRAMS\LazyCut\LazyCut.lnk" "$INSTDIR\LazyCut.exe"
   CreateShortcut "$SMPROGRAMS\LazyCut\使用说明.lnk" "$INSTDIR\使用说明.txt"
@@ -198,7 +185,7 @@ Function un.onInit
   SetShellVarContext current
   SetRegView 64
   ClearErrors
-  FileOpen $0 "$INSTDIR\xiaoma-install.id" r
+  FileOpen $0 "$INSTDIR\lazycut-install.id" r
   IfErrors invalidUninstall
   FileRead $0 $1
   FileClose $0
@@ -220,25 +207,17 @@ Section "Uninstall"
   ReadRegStr $0 HKCU "${PRODUCT_KEY}" "InstallLocation"
   ${If} $0 == $INSTDIR
     Delete "$DESKTOP\LazyCut.lnk"
-    Delete "$DESKTOP\XM剪辑台.lnk"
     Delete "$SMPROGRAMS\LazyCut\LazyCut.lnk"
     Delete "$SMPROGRAMS\LazyCut\使用说明.lnk"
     Delete "$SMPROGRAMS\LazyCut\卸载.lnk"
     RMDir "$SMPROGRAMS\LazyCut"
-    RMDir /r "$SMPROGRAMS\XM剪辑台"
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
     DeleteRegKey HKCU "${PRODUCT_KEY}"
-    DeleteRegKey /ifempty HKCU "Software\Xiaoma"
   ${EndIf}
-  Delete "$INSTDIR\xiaoma-install.id"
+  Delete "$INSTDIR\lazycut-install.id"
   Delete "$INSTDIR\卸载LazyCut.exe"
-  Delete "$INSTDIR\卸载XM剪辑台.exe"
-  Delete "$INSTDIR\卸载小马剪辑台.exe"
   RMDir /r "$INSTDIR\.xiaoma-update-backups"
-  RMDir /r "$APPDATA\xm-editing-studio\jianying-ai\engine"
-  RMDir /r "$APPDATA\XM剪辑台\jianying-ai\engine"
   RMDir /r "$APPDATA\LazyCut\jianying-ai\engine"
-  RMDir /r "$APPDATA\xm-editing-studio-source\jianying-ai\engine"
   RMDir "$INSTDIR"
   Goto uninstallDone
   uninstallFailed:
