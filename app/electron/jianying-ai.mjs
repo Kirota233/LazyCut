@@ -32,11 +32,11 @@ export function buildJianyingAIRequest(connection, input) {
   if (provider.protocol === 'gemini') {
     headers['x-goog-api-key'] = provider.apiKey;
     url.pathname = url.pathname.replace(/\/+$/, '') + `/models/${encodeURIComponent(model)}:generateContent`;
-    body = { contents: [{ role: 'user', parts: [{ text: input.prompt }, ...(input.image ? [{ inlineData: { mimeType: 'image/jpeg', data: input.image } }] : [])] }], generationConfig: { temperature: 0.1 } };
+    body = { contents: [{ role: 'user', parts: [{ text: input.prompt }, ...(input.image ? [{ inlineData: { mimeType: 'image/jpeg', data: input.image } }] : [])] }], generationConfig: { temperature: 0.1, maxOutputTokens: 32768 } };
   } else {
     headers['Auth' + 'orization'] = `Bearer ${provider.apiKey}`;
     if (!url.pathname.replace(/\/+$/, '').endsWith('/chat/completions')) url.pathname = url.pathname.replace(/\/+$/, '') + '/chat/completions';
-    body = { model, temperature: 0.1, messages: [{ role: 'user', content: input.image ? [{ type: 'text', text: input.prompt }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + input.image } }] : input.prompt }] };
+    body = { model, temperature: 0.1, max_tokens: 16384, messages: [{ role: 'user', content: input.image ? [{ type: 'text', text: input.prompt }, { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + input.image } }] : input.prompt }] };
   }
   return { url, headers, body };
 }

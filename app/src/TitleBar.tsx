@@ -12,8 +12,8 @@ export interface UpdaterState {
 
 const DEFAULT_STATE: UpdaterState = {
   status: 'idle',
-  currentVersion: '1.8.13',
-  latestVersion: '1.8.13',
+  currentVersion: '1.8.14',
+  latestVersion: '1.8.14',
   hasUpdate: false,
   progress: 0,
 };
