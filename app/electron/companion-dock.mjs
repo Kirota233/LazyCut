@@ -571,7 +571,7 @@ function panelHtml(acrylic) {
         </select>
       </div>
       <div class="grid">
-        <button class="btn" id="jyEscAfterOpenBtn" type="button" aria-pressed="false" style="padding:6px 8px;font-size:11px" title="开启后，打开草稿并等待时间结束时会自动按一次 ESC（无额外等待），再继续导出">⎋ 打开后按ESC：关</button>
+        <button class="btn" id="jyEscAfterOpenBtn" type="button" aria-pressed="false" style="padding:6px 8px;font-size:11px" title="开启后，打开草稿并等待时间结束时会自动检测是否出现媒体丢失弹窗，仅检测到弹窗时才按一次 ESC（无额外等待）关闭后继续导出">⎋ 媒体丢失ESC：关</button>
         <button class="btn" id="jyOpenWaitsModal" type="button" style="padding:6px 10px;font-size:11px">⏱️ 调整等待时间参数</button>
       </div>
 
@@ -727,7 +727,7 @@ function panelHtml(acrylic) {
       if (!btn) return;
       btn.classList.toggle('active', pressEscAfterOpen);
       btn.setAttribute('aria-pressed', pressEscAfterOpen ? 'true' : 'false');
-      btn.textContent = pressEscAfterOpen ? '⎋ 打开后按ESC：开 ✓' : '⎋ 打开后按ESC：关';
+      btn.textContent = pressEscAfterOpen ? '⎋ 媒体丢失ESC：开 ✓' : '⎋ 媒体丢失ESC：关';
     }
 
     function updateModeButtons(mode) {
@@ -1196,7 +1196,7 @@ function panelHtml(acrylic) {
       const next = !pressEscAfterOpen;
       updateEscAfterOpenUI(next);
       act('jy-settings', { mode: currentExportMode, pressEscAfterOpen: next });
-      toast(next ? '已开启：打开草稿等待结束后自动按 ESC' : '已关闭：打开草稿后不再自动按 ESC');
+      toast(next ? '已开启：检测到媒体丢失弹窗时自动按 ESC' : '已关闭：不再自动检测按 ESC');
     };
 
     $('jyOpenWaitsModal').onclick = () => {

@@ -2132,7 +2132,7 @@ namespace XMStudioHost
 
     internal sealed partial class StudioAppContext : ApplicationContext
     {
-        public const string CurrentVersion = "1.8.15";
+        public const string CurrentVersion = "1.8.16";
         public const int AppPort = 37659;
         private readonly string _baseDir;
         private readonly string _userDataDir;

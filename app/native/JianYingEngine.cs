@@ -92,7 +92,14 @@ internal static class NativeWin32
     public delegate bool EnumWindowCallback(IntPtr window, IntPtr unused);
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowCallback callback, IntPtr unused);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    public const uint GW_OWNER = 4;
+    public const uint PW_RENDERFULLCONTENT = 2;
 
     public static bool IsLiveProcess(Process process)
     {
@@ -296,6 +303,121 @@ internal static class NativeWin32
         keybd_event(VK_ESCAPE, 0, 0, UIntPtr.Zero);
         Thread.Sleep(25);
         keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
+
+    public static HashSet<uint> GetJianyingProcessIds()
+    {
+        var ids = new HashSet<uint>();
+        foreach (var process in Process.GetProcessesByName("JianyingPro"))
+            using (process) { if (IsLiveProcess(process)) { try { ids.Add((uint)process.Id); } catch { } } }
+        return ids;
+    }
+
+    public static string GetWindowTitleText(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return "";
+        try
+        {
+            var sb = new StringBuilder(256);
+            int len = GetWindowText(hwnd, sb, sb.Capacity);
+            return len > 0 ? sb.ToString() : "";
+        }
+        catch { return ""; }
+    }
+
+    public static IntPtr FindJianyingDialogWindow(IntPtr mainWindow, int minW, int maxW, int minH, int maxH)
+    {
+        var ids = GetJianyingProcessIds();
+        if (ids.Count == 0) return IntPtr.Zero;
+        IntPtr fg = GetForegroundWindow();
+        IntPtr best = IntPtr.Zero;
+        long bestScore = -1;
+        EnumWindows((window, unused) =>
+        {
+            if (window == mainWindow) return true;
+            uint pid; GetWindowThreadProcessId(window, out pid); RECT rect;
+            if (!ids.Contains(pid) || !IsWindowVisible(window) || IsIconic(window) || !GetWindowRect(window, out rect)) return true;
+            int w = rect.Right - rect.Left, h = rect.Bottom - rect.Top;
+            if (w < minW || w > maxW || h < minH || h > maxH) return true;
+            long score = (long)w * h;
+            if (window == fg) score += 100000000L;
+            if (mainWindow != IntPtr.Zero && GetWindow(window, GW_OWNER) == mainWindow) score += 50000000L;
+            if (score > bestScore) { best = window; bestScore = score; }
+            return true;
+        }, IntPtr.Zero);
+        return best;
+    }
+
+    public static bool DetectJianyingModalPopup(out string reason)
+    {
+        reason = "";
+        try
+        {
+            IntPtr mainWin = FindJianyingWindow();
+            if (mainWin == IntPtr.Zero) return false;
+            RECT mainRect;
+            if (!GetWindowRect(mainWin, out mainRect)) return false;
+            int mainW = mainRect.Right - mainRect.Left;
+            int mainH = mainRect.Bottom - mainRect.Top;
+
+            if (!IsWindowEnabled(mainWin))
+            {
+                reason = "主编辑窗口被模态弹窗锁定";
+                return true;
+            }
+
+            IntPtr popup = GetLastActivePopup(mainWin);
+            if (popup != IntPtr.Zero && popup != mainWin && IsWindowVisible(popup) && !IsIconic(popup))
+            {
+                RECT pr;
+                if (GetWindowRect(popup, out pr))
+                {
+                    int pw = pr.Right - pr.Left, ph = pr.Bottom - pr.Top;
+                    if (pw >= 220 && ph >= 110 && (pw <= mainW * 0.90 || ph <= mainH * 0.90))
+                    {
+                        string title = GetWindowTitleText(popup);
+                        reason = string.IsNullOrEmpty(title)
+                            ? string.Format("检测到剪映模态弹窗 ({0}x{1})", pw, ph)
+                            : string.Format("检测到剪映弹窗「{0}」({1}x{2})", title, pw, ph);
+                        return true;
+                    }
+                }
+            }
+
+            var ids = GetJianyingProcessIds();
+            IntPtr fg = GetForegroundWindow();
+            string matchedReason = "";
+            EnumWindows((window, unused) =>
+            {
+                if (window == mainWin) return true;
+                uint pid; GetWindowThreadProcessId(window, out pid); RECT rect;
+                if (!ids.Contains(pid) || !IsWindowVisible(window) || IsIconic(window) || !GetWindowRect(window, out rect)) return true;
+                int w = rect.Right - rect.Left, h = rect.Bottom - rect.Top;
+                if (w < 240 || h < 120) return true;
+                bool smallerThanMain = w <= mainW * 0.88 && h <= mainH * 0.88;
+                if (!smallerThanMain) return true;
+                string title = GetWindowTitleText(window);
+                bool owned = GetWindow(window, GW_OWNER) == mainWin;
+                bool isFg = window == fg;
+                bool titleMatch = Regex.IsMatch(title, @"媒体|素材|丢失|链接|查找|提示|Media|Missing|Relink", RegexOptions.IgnoreCase);
+                if (owned || isFg || titleMatch)
+                {
+                    matchedReason = string.IsNullOrEmpty(title)
+                        ? string.Format("检测到剪映子弹窗 ({0}x{1})", w, h)
+                        : string.Format("检测到剪映子弹窗「{0}」({1}x{2})", title, w, h);
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            if (!string.IsNullOrEmpty(matchedReason))
+            {
+                reason = matchedReason;
+                return true;
+            }
+        }
+        catch { }
+        return false;
     }
 }
 
@@ -1310,8 +1432,17 @@ internal sealed partial class JianYingEngine
                 {
                     CheckInterrupted(gen);
                     RequireJianyingForeground();
-                    ExportPhase("第 1 步：按下 ESC");
-                    NativeWin32.PressEscape();
+                    string popupReason;
+                    if (ShouldPressEscForMissingMedia(coords, out popupReason))
+                    {
+                        ExportPhase("第 1 步：检测到媒体丢失弹窗，按 ESC 关闭");
+                        Log("检测到媒体丢失弹窗（" + popupReason + "），已自动按下 ESC");
+                        NativeWin32.PressEscape();
+                    }
+                    else
+                    {
+                        Log("未检测到媒体丢失弹窗，跳过 ESC 直接导出");
+                    }
                 }
 
                 ExportPhase("第 2 步：打开导出窗口");
@@ -1358,48 +1489,163 @@ internal sealed partial class JianYingEngine
         }
     }
 
+    private bool ShouldPressEscForMissingMedia(Dictionary<string, int[]> coords, out string reason)
+    {
+        if (NativeWin32.DetectJianyingModalPopup(out reason))
+        {
+            return true;
+        }
+        reason = "";
+        try
+        {
+            int[] expCoord;
+            if (coords != null && coords.TryGetValue("export", out expCoord) && expCoord != null && expCoord.Length == 2)
+            {
+                Point expPt = TryResolveButton("export", coords);
+                IntPtr hit = NativeWin32.WindowFromPoint(new NativeWin32.POINT { X = expPt.X, Y = expPt.Y });
+                if (NativeWin32.IsJianyingWindow(hit))
+                {
+                    Rectangle screen = SystemInformation.VirtualScreen;
+                    Rectangle box = Rectangle.Intersect(new Rectangle(expPt.X - 24, expPt.Y - 9, 49, 19), screen);
+                    if (box.Width >= 8 && box.Height >= 6)
+                    {
+                        using (Bitmap patch = CaptureArea(box))
+                        {
+                            int brightCyan = 0, dimmedTeal = 0;
+                            for (int y = 0; y < patch.Height; y += 2)
+                            {
+                                for (int x = 0; x < patch.Width; x += 2)
+                                {
+                                    Color c = patch.GetPixel(x, y);
+                                    if (c.R < 95 && c.G > 135 && c.B > 140) brightCyan++;
+                                    else if (c.R < 65 && c.G >= 48 && c.G <= 135 && c.B >= 52 && c.B <= 140 && (c.G - c.R) >= 20 && (c.B - c.R) >= 20) dimmedTeal++;
+                                }
+                            }
+                            if (brightCyan == 0 && dimmedTeal >= 5)
+                            {
+                                reason = "导出按钮被弹窗暗色遮罩覆盖";
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
     private Point WaitExportDone(string mode, Dictionary<string, int[]> coords, int gen)
     {
         InterruptibleWait(0.5, gen);
         Stopwatch sw = Stopwatch.StartNew();
         int streak = 0;
+        bool loggedHint = false;
         string step = mode == "return_home" ? "popup_close" : "close_btn";
-        Point point = new Point(coords[step][0], coords[step][1]);
+        Point rawPoint = new Point(coords[step][0], coords[step][1]);
         while (sw.Elapsed.TotalSeconds < 1800)
         {
             CheckInterrupted(gen);
+            Point point = TryResolveButton(step, coords);
             if (mode == "return_home")
             {
-                int[] rgb = GetPixelRgb(point.X, point.Y);
-                if (rgb[0] < 80 && rgb[1] > 130 && rgb[2] > 130)
+                // 1. Direct pixel / patch check at both window-resolved point and raw recorded point
+                foreach (Point candidate in (point == rawPoint ? new[] { point } : new[] { point, rawPoint }))
                 {
-                    return point;
+                    int[] rgb = GetPixelRgb(candidate.X, candidate.Y);
+                    if (rgb[0] < 95 && rgb[1] > 125 && rgb[2] > 125)
+                    {
+                        return candidate;
+                    }
+                    try
+                    {
+                        Rectangle box = Rectangle.Intersect(new Rectangle(candidate.X - 24, candidate.Y - 10, 49, 21), SystemInformation.VirtualScreen);
+                        if (box.Width >= 8 && box.Height >= 6)
+                        {
+                            using (var patch = CaptureArea(box))
+                                if (ButtonPatchReady(mode, patch, _closeColor)) return candidate;
+                        }
+                    }
+                    catch { }
                 }
+
+                // 2. Template matching with expanded search window (±160x180 and export dialog lower half),
+                //    with PrintWindow fallback if LazyCut floating panel happens to overlap the button.
                 try
                 {
-                    using (var patch = CaptureArea(new Rectangle(point.X - 20, point.Y - 8, 41, 17)))
-                        if (ButtonPatchReady(mode, patch, _closeColor)) return point;
+                    Point? matched = LocateButtonFlexible(step, point, rawPoint, 160, 180);
+                    if (matched.HasValue)
+                    {
+                        if (Math.Abs(matched.Value.X - rawPoint.X) > 12 || Math.Abs(matched.Value.Y - rawPoint.Y) > 12)
+                        {
+                            Log(string.Format("已自动追踪「收起至首页」新位置：({0},{1})", matched.Value.X, matched.Value.Y));
+                        }
+                        return matched.Value;
+                    }
                 }
                 catch { }
+
+                // 3. Fallback: scan bottom-right of active Jianying export-progress dialog for wide cyan button
+                if (sw.Elapsed.TotalSeconds >= 1.5)
+                {
+                    try
+                    {
+                        Point? cyanBtn = FindReturnHomeCyanButtonInDialog(point);
+                        if (cyanBtn.HasValue)
+                        {
+                            Log(string.Format("已在导出窗口底部识别到青色「收起至首页」按钮：({0},{1})", cyanBtn.Value.X, cyanBtn.Value.Y));
+                            return cyanBtn.Value;
+                        }
+                    }
+                    catch { }
+                }
+
+                if (!loggedHint && sw.Elapsed.TotalSeconds >= 8.0)
+                {
+                    loggedHint = true;
+                    try
+                    {
+                        int[] rgb = GetPixelRgb(point.X, point.Y);
+                        IntPtr hit = NativeWin32.WindowFromPoint(new NativeWin32.POINT { X = point.X, Y = point.Y });
+                        bool isJy = NativeWin32.IsJianyingWindow(hit);
+                        Log(string.Format("持续等待「收起至首页」：探测点({0},{1}) RGB=({2},{3},{4}) 命中剪映={5}", point.X, point.Y, rgb[0], rgb[1], rgb[2], isJy));
+                    }
+                    catch { }
+                }
             }
             else
             {
+                bool matched = false;
+                Point matchedPoint = point;
                 int[] rgb = GetPixelRgb(point.X, point.Y);
                 int maxB = Math.Max(rgb[0], Math.Max(rgb[1], rgb[2]));
-                bool matched = maxB > 140;
+                if (maxB > 140) matched = true;
                 if (!matched)
                 {
                     try
                     {
-                        using (var patch = CaptureArea(new Rectangle(point.X - 20, point.Y - 8, 41, 17)))
-                            if (ButtonPatchReady(mode, patch, _closeColor)) matched = true;
+                        Rectangle box = Rectangle.Intersect(new Rectangle(point.X - 24, point.Y - 10, 49, 21), SystemInformation.VirtualScreen);
+                        if (box.Width >= 8 && box.Height >= 6)
+                        {
+                            using (var patch = CaptureArea(box))
+                                if (ButtonPatchReady(mode, patch, _closeColor)) matched = true;
+                        }
+                    }
+                    catch { }
+                }
+                if (!matched)
+                {
+                    try
+                    {
+                        Point? found = LocateButtonFlexible(step, point, rawPoint, 140, 160);
+                        if (found.HasValue) { matched = true; matchedPoint = found.Value; }
                     }
                     catch { }
                 }
                 if (matched)
                 {
                     streak++;
-                    if (streak >= 2) return point;
+                    if (streak >= 2) return matchedPoint;
                 }
                 else
                 {
