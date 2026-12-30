@@ -2132,7 +2132,7 @@ namespace XMStudioHost
 
     internal sealed partial class StudioAppContext : ApplicationContext
     {
-        public const string CurrentVersion = "1.8.14";
+        public const string CurrentVersion = "1.8.15";
         public const int AppPort = 37659;
         private readonly string _baseDir;
         private readonly string _userDataDir;
@@ -4216,6 +4216,7 @@ namespace XMStudioHost
                         { "plan", jy.ContainsKey("plan") ? jy["plan"] : new object[0] },
                         { "fileCount", jy.ContainsKey("fileCount") ? jy["fileCount"] : 0 },
                         { "mode", jy.ContainsKey("mode") ? jy["mode"] : "return_home" },
+                        { "pressEscAfterOpen", jy.ContainsKey("pressEscAfterOpen") && Convert.ToBoolean(jy["pressEscAfterOpen"]) },
                         { "waits", jy.ContainsKey("waits") ? jy["waits"] : new Dictionary<string, object>() },
                         { "waitsReturnHome", jy.ContainsKey("waitsReturnHome") ? jy["waitsReturnHome"] : (jy.ContainsKey("waits") ? jy["waits"] : new Dictionary<string, object>()) },
                         { "waitsWaitClose", jy.ContainsKey("waitsWaitClose") ? jy["waitsWaitClose"] : (jy.ContainsKey("waits") ? jy["waits"] : new Dictionary<string, object>()) },

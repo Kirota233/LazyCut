@@ -570,7 +570,10 @@ function panelHtml(acrylic) {
           <option value="">请先在主窗口添加可用模型</option>
         </select>
       </div>
-      <button class="btn" id="jyOpenWaitsModal" type="button" style="padding:6px 10px;font-size:11px">⏱️ 调整等待时间参数</button>
+      <div class="grid">
+        <button class="btn" id="jyEscAfterOpenBtn" type="button" aria-pressed="false" style="padding:6px 8px;font-size:11px" title="开启后，打开草稿并等待时间结束时会自动按一次 ESC（无额外等待），再继续导出">⎋ 打开后按ESC：关</button>
+        <button class="btn" id="jyOpenWaitsModal" type="button" style="padding:6px 10px;font-size:11px">⏱️ 调整等待时间参数</button>
+      </div>
 
       <details class="sub-panel log-panel" open>
         <summary class="log-summary">
@@ -715,8 +718,17 @@ function panelHtml(acrylic) {
   <script>
     const api = window.blackObsidian, $ = id => document.getElementById(id);
     let state = null, toastTimer = 0, currentStage = localStorage.getItem('xm.jianying.stage') || 'export';
-    let selectedDraftIdx = 0, aiRenameMode = false, renameFolder = '', waitsDirty = false, lastForceStageToken = '', showJyParams = false, lastJyNotice = '', currentExportMode = 'return_home', currentScanMode = localStorage.getItem('xm.jianying.scanMode') || 'local';
+    let selectedDraftIdx = 0, aiRenameMode = false, renameFolder = '', waitsDirty = false, lastForceStageToken = '', showJyParams = false, lastJyNotice = '', currentExportMode = 'return_home', currentScanMode = localStorage.getItem('xm.jianying.scanMode') || 'local', pressEscAfterOpen = false;
     let modelOptions = [], lastModelsSignature = '';
+
+    function updateEscAfterOpenUI(enabled) {
+      pressEscAfterOpen = Boolean(enabled);
+      const btn = $('jyEscAfterOpenBtn');
+      if (!btn) return;
+      btn.classList.toggle('active', pressEscAfterOpen);
+      btn.setAttribute('aria-pressed', pressEscAfterOpen ? 'true' : 'false');
+      btn.textContent = pressEscAfterOpen ? '⎋ 打开后按ESC：开 ✓' : '⎋ 打开后按ESC：关';
+    }
 
     function updateModeButtons(mode) {
       currentExportMode = mode === 'wait_close' ? 'wait_close' : 'return_home';
@@ -942,6 +954,8 @@ function panelHtml(acrylic) {
       $('jyMeta').textContent = jy.status || '就绪';
       $('jyGuideBox').textContent = jy.guide || jy.lastLog || '打开剪映首页后，可录制坐标、图像识别草稿或复用已保存坐标。';
       if (jy.scanMode) updateScanModeUI(jy.scanMode);
+      if (jy.pressEscAfterOpen !== undefined) updateEscAfterOpenUI(jy.pressEscAfterOpen);
+      if ($('jyEscAfterOpenBtn')) $('jyEscAfterOpenBtn').disabled = jyRun || !jy.ready;
       if ($('jyReuseCoords')) $('jyReuseCoords').disabled = jyRun || !jy.ready || !jy.hasSavedDraftGrid;
       const allLogs = Array.isArray(jy.logs) ? jy.logs : [];
       const exportLogs = allLogs.filter(l => !/✓\\s+.*\\.srt|统一\\s+Noto|恢复所有草稿字幕|还原标准标点|受保护标点/i.test(l));
@@ -1177,6 +1191,13 @@ function panelHtml(acrylic) {
     };
     if ($('jyModeReturnHome')) $('jyModeReturnHome').onclick = () => switchExportMode('return_home');
     if ($('jyModeWaitClose')) $('jyModeWaitClose').onclick = () => switchExportMode('wait_close');
+
+    if ($('jyEscAfterOpenBtn')) $('jyEscAfterOpenBtn').onclick = () => {
+      const next = !pressEscAfterOpen;
+      updateEscAfterOpenUI(next);
+      act('jy-settings', { mode: currentExportMode, pressEscAfterOpen: next });
+      toast(next ? '已开启：打开草稿等待结束后自动按 ESC' : '已关闭：打开草稿后不再自动按 ESC');
+    };
 
     $('jyOpenWaitsModal').onclick = () => {
       waitsDirty = false;

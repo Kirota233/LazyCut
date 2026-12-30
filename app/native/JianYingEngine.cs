@@ -179,6 +179,7 @@ internal static class NativeWin32
     public const uint MOUSEEVENTF_LEFTUP = 0x0004;
     public const uint KEYEVENTF_KEYUP = 0x0002;
     public const byte VK_RETURN = 0x0D;
+    public const byte VK_ESCAPE = 0x1B;
     public const int VK_F8 = 0x77;
     public const int VK_F9 = 0x78;
     public const int VK_F10 = 0x79;
@@ -289,6 +290,13 @@ internal static class NativeWin32
         Thread.Sleep(25);
         keybd_event(VK_RETURN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
     }
+
+    public static void PressEscape()
+    {
+        keybd_event(VK_ESCAPE, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(25);
+        keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+    }
 }
 
 internal sealed class AiRequestSlot
@@ -329,6 +337,7 @@ internal sealed partial class JianYingEngine
 
     private string _exportMode = "return_home";
     private string _scanMode = "local";
+    private bool _pressEscAfterOpen = false;
     private readonly Dictionary<string, double> _stepWaitsReturnHome = DefaultStepWaits();
     private readonly Dictionary<string, double> _stepWaitsWaitClose = DefaultStepWaits();
     private Dictionary<string, double> ActiveStepWaits { get { return _exportMode == "wait_close" ? _stepWaitsWaitClose : _stepWaitsReturnHome; } }
@@ -466,6 +475,7 @@ internal sealed partial class JianYingEngine
             _exportMode = (mode == "return_home" || mode == "wait_close") ? mode : "return_home";
             string scanMode = data.ContainsKey("scan_mode") ? Convert.ToString(data["scan_mode"]) : "";
             _scanMode = (scanMode == "local" || scanMode == "ai") ? scanMode : "local";
+            _pressEscAfterOpen = data.ContainsKey("press_esc_after_open") && Convert.ToBoolean(data["press_esc_after_open"]);
 
             IDictionary legacy = data.ContainsKey("step_waits") ? data["step_waits"] as IDictionary : null;
             LoadWaits(_stepWaitsReturnHome, legacy); LoadWaits(_stepWaitsWaitClose, legacy);
@@ -502,6 +512,7 @@ internal sealed partial class JianYingEngine
             {
                 { "export_mode", _exportMode },
                 { "scan_mode", _scanMode },
+                { "press_esc_after_open", _pressEscAfterOpen },
                 { "step_waits", ActiveStepWaits },
                 { "step_waits_return_home", _stepWaitsReturnHome },
                 { "step_waits_wait_close", _stepWaitsWaitClose },
@@ -798,6 +809,7 @@ internal sealed partial class JianYingEngine
                 { "exporting", _exportActive },
                 { "mode", _exportMode },
                 { "scanMode", _scanMode },
+                { "pressEscAfterOpen", _pressEscAfterOpen },
                 { "hasSavedDraftGrid", HasSavedDraftGrid() },
                 { "waits", new Dictionary<string, double>(ActiveStepWaits) },
                 { "waitsReturnHome", new Dictionary<string, double>(_stepWaitsReturnHome) },
@@ -1260,12 +1272,14 @@ internal sealed partial class JianYingEngine
             Dictionary<string, double> waits;
             List<Tuple<int, int, string>> drafts;
             Dictionary<string, int[]> coords;
+            bool pressEscAfterOpen;
             lock (_lock)
             {
                 _exportActive = true;
                 waits = new Dictionary<string, double>(ActiveStepWaits);
                 drafts = _drafts.ToList();
                 coords = new Dictionary<string, int[]>(_coords);
+                pressEscAfterOpen = _pressEscAfterOpen;
             }
             int total = drafts.Count;
             int count = total - startIndex;
@@ -1291,6 +1305,14 @@ internal sealed partial class JianYingEngine
                 Point draftPoint = ResolveDraftClickPoint(d);
                 SafeClick(draftPoint.X, draftPoint.Y, gen);
                 InterruptibleWait(waits["open_draft"], gen);
+
+                if (pressEscAfterOpen)
+                {
+                    CheckInterrupted(gen);
+                    RequireJianyingForeground();
+                    ExportPhase("第 1 步：按下 ESC");
+                    NativeWin32.PressEscape();
+                }
 
                 ExportPhase("第 2 步：打开导出窗口");
                 ClickButton("export", coords, gen);
@@ -2320,10 +2342,16 @@ internal sealed partial class JianYingEngine
                         if (sm != "local" && sm != "ai") throw new InvalidOperationException("坐标识别模式无效。");
                         nextScanMode = sm;
                     }
+                    bool nextPressEsc = _pressEscAfterOpen;
+                    if (args.Contains("pressEscAfterOpen"))
+                    {
+                        nextPressEsc = Convert.ToBoolean(args["pressEscAfterOpen"]);
+                    }
                     foreach (var pair in next) target[pair.Key] = pair.Value;
                     bool modeChanged = _exportMode != mode;
                     _exportMode = mode;
                     _scanMode = nextScanMode;
+                    _pressEscAfterOpen = nextPressEsc;
                     if (modeChanged) EnsureModeTemplateLoaded();
                     SaveConfig();
                     RefreshGuideBadge();
